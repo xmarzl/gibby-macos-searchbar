@@ -36,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         engine.passwordProviders = [OnePasswordCLI(path: cli(.onePassword), verify: CommandRunner.trustPolicy(.onePassword)),
                                     BitwardenCLI(path: cli(.bitwarden), verify: CommandRunner.trustPolicy(.bitwarden))]
         startPasswordLocks()
-        // Mails über Spotlight nur mit Festplattenvollzugriff (Prüfung ohne Systemdialog, auf der Mail-Queue)
+        // Mail-Suche in den Dateien von Apple Mail nur mit Festplattenvollzugriff (Prüfung ohne Systemdialog, auf der Mail-Queue)
         engine.mailAccess = { Permission.fullDisk.isGranted }
         // Wörterbuch: nur lokale macOS-Wörterbücher (Dictionary Services), Abfrage auf der Queue der Suche
         engine.dictionary = { Definitions.lookup($0) }

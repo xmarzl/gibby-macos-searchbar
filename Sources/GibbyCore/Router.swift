@@ -476,38 +476,47 @@ enum Router {
         return f
     }
 
-    /// Ohne Text oder ungeprüft (nil) nichts. Sonst Treffer (neueste zuerst, höchstens `limit`) oder genau eine Zeile:
-    /// Suche läuft, kein Festplattenvollzugriff (Enter: Einstellungen > Mail mit dem Einrichtungsassistenten),
-    /// Spotlight kennt keine Mail, Zeitlimit (Enter: erneut versuchen), nichts gefunden (mit Zahl indexierter Mails).
+    /// Ohne Text oder ungeprüft (nil) nichts. Sonst Treffer (neueste zuerst, höchstens `limit`, während des Suchlaufs
+    /// schrittweise) oder eine Zeile: Suche läuft, kein Festplattenvollzugriff (Enter: Einstellungen > Mail mit dem
+    /// Einrichtungsassistenten), Mail-Ordner nicht gefunden, nichts gefunden (mit Zahl durchsuchter Mails).
+    /// Zeitbudget vorbei: Treffer bis dahin plus Zeile „durchsucht bis <Datum> – Suche eingrenzen“.
     static func mail(_ rest: String, keyword: String, status: MailStatus?, limit: Int) -> [SearchResult] {
         guard !rest.isEmpty, let status else { return [] }
         let again = keyword + " " + rest
-        func note(_ id: String, _ key: String, _ subtitle: String, _ action: ItemAction, _ icon: ItemIcon) -> [SearchItem] {
-            [SearchItem(id: "mail:" + id, kind: .mail, title: L10n.t(key), subtitle: subtitle, path: nil, argument: again,
-                        action: action, icon: icon)]
+        func note(_ id: String, _ title: String, _ subtitle: String, _ action: ItemAction, _ icon: ItemIcon) -> SearchItem {
+            SearchItem(id: "mail:" + id, kind: .mail, title: title, subtitle: subtitle, path: nil, argument: again,
+                       action: action, icon: icon)
+        }
+        func scanned(_ n: Int) -> String {
+            L10n.t("item.mail.scanned", ["count": n.formatted(.number.locale(Locale(identifier: L10n.language)))])
+        }
+        func hits(_ list: [MailMessage]) -> [SearchItem] {
+            let dates = mailDateFormatter()
+            return MailSearch.sorted(list).prefix(limit).map { mailItem($0, dates) }
         }
         let mailIcon = ItemIcon.app(bundleID: MailSearch.appBundleID)
+        let searching = note("loading", L10n.t("item.mail.searching"), rest, .autocomplete(again), .symbol("magnifyingglass"))
         let rows: [SearchItem]
         switch status {
-        case .searching:
-            rows = note("loading", "item.mail.searching", rest, .autocomplete(again), .symbol("magnifyingglass"))
-        case .denied:
-            rows = note("denied", "item.mail.denied", L10n.t("item.mail.denied.hint"), .openSettings(page: "mail"), .symbol("lock.shield"))
-        case .done(.notIndexed):
-            rows = note("noIndex", "item.mail.noIndex", L10n.t("item.mail.noIndex.hint"), .openSettings(page: "mail"),
-                        .symbol("exclamationmark.magnifyingglass"))
-        case .done(.timedOut):
-            rows = note("timeout", "item.mail.timeout", L10n.t("item.mail.retry"), .autocomplete(again), .symbol("clock.arrow.circlepath"))
-        case .done(.found(let hits)) where hits.isEmpty:
-            rows = note("empty", "item.mail.none", rest, .autocomplete(again), mailIcon)
-        case .done(.noMatch(let indexed)):
-            let count = indexed.map { $0.formatted(.number.locale(Locale(identifier: L10n.language))) }
-            let detail = count.map { L10n.t("item.mail.noMatch", ["count": $0, "query": rest]) }
-                ?? L10n.t("item.mail.noMatch.some", ["query": rest])
-            rows = note("empty", "item.mail.none", detail, .autocomplete(again), mailIcon)
-        case .done(.found(let hits)):
-            let dates = mailDateFormatter()
-            rows = MailSearch.sorted(hits).prefix(limit).map { mailItem($0, dates) }
+        case .searching, .done(.partial([])):
+            rows = [searching]
+        case .denied, .done(.noAccess):
+            rows = [note("denied", L10n.t("item.mail.denied"), L10n.t("item.mail.denied.hint"), .openSettings(page: "mail"),
+                         .symbol("lock.shield"))]
+        case .done(.noFolder):
+            rows = [note("noFolder", L10n.t("item.mail.noFolder"), L10n.t("item.mail.noFolder.hint"), .openSettings(page: "mail"),
+                         .symbol("exclamationmark.magnifyingglass"))]
+        case .done(.found(let list)) where list.isEmpty:
+            rows = [note("empty", L10n.t("item.mail.none"), rest, .autocomplete(again), mailIcon)]
+        case .done(.noMatch(let n)):
+            rows = [note("empty", L10n.t("item.mail.none"), scanned(n), .autocomplete(again), mailIcon)]
+        case .done(.partial(let list)), .done(.found(let list)):
+            rows = hits(list)
+        case .done(.stopped(let list, let n, let until)):
+            let day = until.map { $0.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(Locale(identifier: L10n.language))) }
+            let title = day.map { L10n.t("item.mail.stopped", ["date": $0]) } ?? L10n.t("item.mail.stopped.none")
+            rows = Array(hits(list).prefix(max(0, limit - 1)))
+                + [note("stopped", title, scanned(n), .autocomplete(again), .symbol("clock.arrow.circlepath"))]
         }
         return rows.enumerated().map { SearchResult(item: $1, score: 3 - 0.001 * Double($0)) }
     }

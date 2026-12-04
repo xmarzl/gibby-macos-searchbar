@@ -1,40 +1,35 @@
 import AppKit
 import GibbyCore
-import os
 
 @MainActor private func badge(_ symbol: String, _ color: NSColor) -> NSImage { SettingsStyle.badge(symbol, color, size: 22) }
 
-/// Mails: An/Aus (Standard aus), Keyword, Zugriff (Festplattenvollzugriff oder Einrichtungsassistent),
-/// Diagnose (Mail-Dateien gegen Spotlight-Index, nur Zahlen), Reparatur (mdimport, Systemeinstellungen), Beispiele.
+/// Mails: An/Aus (Standard aus), Keyword, maximale Suchdauer und Treffer, Zugriff (Festplattenvollzugriff oder Einrichtungsassistent),
+/// Anzahl der Mail-Dateien (nur Dateinamen gezählt, im Hintergrund, begrenzt), Beispiele.
 final class MailPage: FormPage {
     override var signature: String { ConfigStore.shared.config.mail.keyword }
-    /// Letzte Diagnose; nil = noch nicht geprüft.
-    private var diag: (health: MailIndexHealth, folder: String?)?
-    private var checking = false
-    /// Abbruch-Merker von „Mail neu indexieren“; nil = läuft nicht.
-    private var reindexing: OSAllocatedUnfairLock<Bool>?
-    /// Ergebnis des letzten Neu-Indexierens (Fehler, Zeitlimit, Abbruch), vor der Diagnose angezeigt.
-    private var note: String?
+    /// Letzte Zählung; nil = noch nicht gezählt.
+    private var folder: MailFolder?
+    private var counting = false
 
     override func build() {
         let kw = ConfigStore.shared.config.mail.keyword
         header(SettingsPane.mail, S("mail.subtitle"))
         section(L10n.t("page.mail"))
         row(S("mail.enabled"), binder.toggle(\.mail.enabled), icon: badge("envelope.fill", .systemBlue),
-            hint: S("mail.enabled.hint"), terms: "Mail Mails E-Mail Email Apple Mail Spotlight")
+            hint: S("mail.enabled.hint"), terms: "Mail Mails E-Mail Email Apple Mail")
         row(S("mail.keyword"), binder.text(width: 110, mono: true, \.mail.keyword),
             icon: badge("character.cursor.ibeam", .systemGray), hint: S("mail.keyword.hint"), terms: "Keyword " + kw)
+        // 0 = Standard (MailConfig.seconds); sonst 1–60 s bzw. 5–200 Treffer
+        row(S("mail.seconds"), binder.number(0...MailConfig.secondsRange.upperBound, { $0.mail.searchSeconds },
+                                             { $0.mail.searchSeconds = MailConfig.seconds($1) }),
+            icon: badge("timer", .systemGray), hint: S("mail.seconds.hint"),
+            terms: "Suchdauer Zeitlimit Sekunden Search time Time limit Seconds")
+        row(S("mail.results"), binder.number(MailConfig.resultsRange, { $0.mail.maxResults }, { $0.mail.maxResults = $1 }),
+            icon: badge("number", .systemGray), hint: S("mail.results.hint"), terms: "Treffer Anzahl Limit Results Count")
         row(S("mail.access"), access(), icon: badge("lock.shield.fill", .systemGray),
             terms: "Zugriff Access Festplattenvollzugriff Full Disk Access", tooltip: false)
-        row(S("mail.diag"), diagnosis(), icon: badge("magnifyingglass", .systemGray),
-            hint: S("mail.diag.hint"), terms: "Spotlight Index Diagnose Diagnosis")
-        row(S("mail.reindex"), reindexButton(), icon: badge("arrow.clockwise", .systemGray),
-            hint: S("mail.reindex.hint"), terms: "mdimport Reindex Neu indexieren Reparatur Repair")
-        let settings = binder.button(S("mail.spotlight.button"), symbol: "arrow.up.right") {
-            if let url = URL(string: MailIndex.settingsURL) { NSWorkspace.shared.open(url) }
-        }
-        row(S("mail.spotlight"), settings, icon: badge("gearshape.fill", .systemGray),
-            hint: S("mail.spotlight.hint"), terms: "Spotlight Privatsphäre Privacy Datenschutz der Suchfunktion Search Privacy Suchergebnisse Search Results")
+        row(S("mail.files"), files(), icon: badge("tray.full.fill", .systemGray),
+            hint: S("mail.files.hint"), terms: "Mail-Dateien Mail Files emlx Anzahl Count")
 
         examples([
             (kw + " " + S("mail.ex.search.q"), S("mail.ex.search")),
@@ -61,70 +56,36 @@ final class MailPage: FormPage {
         return line
     }
 
-    /// Zustand des Mail-Index mit nächstem Schritt. Prüft einmal je Seite im Hintergrund, nur bei eingeschalteter Funktion.
-    private func diagnosis() -> NSView {
+    /// Anzahl der `.emlx`-Dateien, „Mail-Ordner nicht gefunden“ oder „Kein Zugriff“. Zählt einmal je Seite im Hintergrund,
+    /// nur bei eingeschalteter Funktion und mit Festplattenvollzugriff; liest nie Inhalte.
+    private func files() -> NSView {
         let label = SettingsStyle.label("", color: GStyle.secondary)
-        label.lineBreakMode = .byWordWrapping
-        label.maximumNumberOfLines = 0
-        label.preferredMaxLayoutWidth = 420
         binder.bind { [weak self, weak label] in
             guard let self, let label else { return }
             guard ConfigStore.shared.config.mail.enabled else { label.stringValue = S("mail.off"); return }
-            if self.reindexing != nil { label.stringValue = L10n.t("mail.reindex.running"); return }
-            if let diag = self.diag {
-                label.stringValue = [self.note, MailIndex.text(diag.health)].compactMap { $0 }.joined(separator: " – ")
+            guard Permission.fullDisk.isGranted else { label.stringValue = S("mail.files.denied"); return }
+            guard let f = self.folder else {
+                label.stringValue = S("mail.files.counting")
+                self.count()
                 return
             }
-            label.stringValue = L10n.t("mail.diag.counting")
-            self.check()
+            let n = f.count.formatted(.number.locale(Locale(identifier: L10n.language)))
+            label.stringValue = f.denied ? S("mail.files.denied") : f.path == nil ? S("mail.files.none")
+                : S(f.more ? "mail.files.more" : "mail.files.count", ["count": n])
         }
         return label
     }
 
-    private func check() {
-        guard !checking else { return }
-        checking = true
+    private func count() {
+        guard !counting else { return }
+        counting = true
         DispatchQueue.global(qos: .utility).async {
-            let result = MailIndex.diagnose(authorized: Permission.fullDisk.isGranted)
+            let result = MailIndex.scan(home: NSHomeDirectory())
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { [weak self] in
                     guard let self else { return }
-                    self.checking = false
-                    self.diag = result
-                    self.binder.refresh()
-                }
-            }
-        }
-    }
-
-    /// Startet `mdimport` für den Mail-Ordner; während es läuft, bricht derselbe Knopf ab.
-    private func reindexButton() -> NSView {
-        let button = binder.button(S("mail.reindex.button"), symbol: "arrow.clockwise") { [weak self] in self?.toggleReindex() }
-        binder.bind { [weak self, weak button] in
-            guard let self, let button else { return }
-            let running = self.reindexing != nil
-            button.title = running ? S("mail.reindex.cancel") : S("mail.reindex.button")
-            button.setAccessibilityLabel(button.title)
-            button.isEnabled = running || (ConfigStore.shared.config.mail.enabled && self.diag?.folder != nil && !self.checking)
-        }
-        return button
-    }
-
-    private func toggleReindex() {
-        if let stop = reindexing { stop.withLock { $0 = true }; return }
-        guard let folder = diag?.folder else { return }
-        let stop = OSAllocatedUnfairLock(initialState: false)
-        reindexing = stop
-        note = nil
-        binder.refresh()
-        DispatchQueue.global(qos: .utility).async {
-            let result = MailIndex.reindex(folder: folder, isCancelled: { stop.withLock { $0 } })
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { [weak self] in
-                    guard let self else { return }
-                    self.reindexing = nil
-                    self.note = MailIndex.text(result)
-                    self.diag = nil   // Diagnose erneut
+                    self.counting = false
+                    self.folder = result
                     self.binder.refresh()
                 }
             }

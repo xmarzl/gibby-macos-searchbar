@@ -30,8 +30,8 @@ public struct GibbyConfig: Codable, Sendable, Hashable {
     public var snippets = SnippetsConfig()
     /// Kontakte: aus bis zum Einschalten (Datenschutz). Keyword sucht auch in E-Mail und Telefon.
     public var contacts = KeywordSetting(keyword: "contact", enabled: false)
-    /// Mails aus Apple Mail über Spotlight: aus bis zum Einschalten (Datenschutz), nur nach dem Keyword.
-    public var mail = KeywordSetting(keyword: "mail", enabled: false)
+    /// Mails aus Apple Mail (Dateien nur gelesen, ohne Spotlight): aus bis zum Einschalten (Datenschutz), nur nach dem Keyword.
+    public var mail = MailConfig()
     /// Musik-App steuern: Keyword zeigt aktuellen Titel und Befehle, mit Text die Mediathek.
     public var music = KeywordSetting(keyword: "music")
     /// Passwort-Manager (1Password, Bitwarden): aus bis zum Einschalten, Keyword `pass`.
@@ -172,6 +172,48 @@ public struct KeywordSetting: Codable, Sendable, Hashable {
         self.keyword = keyword
         self.enabled = enabled
     }
+}
+
+/// Mail-Suche: An/Aus (Standard aus), Keyword, Zeitbudget je Suchlauf (ganze Sekunden, das Zahlfeld kennt keine
+/// Nachkommastellen) und Trefferlimit. Fehlende Felder bekommen Defaults, Werte außerhalb der Grenzen werden eingeklemmt.
+public struct MailConfig: Codable, Sendable, Hashable {
+    public static let secondsRange = 1...60
+    public static let resultsRange = 5...200
+    public static let defaultSeconds = Int(MailSearch.budget)
+    public static let defaultResults = MailSearch.limit
+
+    public var keyword = "mail"
+    public var enabled = false
+    /// Maximale Suchdauer in Sekunden; 0 oder leer = Standard.
+    public var searchSeconds = MailConfig.defaultSeconds
+    /// Maximale Treffer je Suchlauf.
+    public var maxResults = MailConfig.defaultResults
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey { case keyword, enabled, searchSeconds, maxResults }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = MailConfig()
+        keyword = try c.value(.keyword, d.keyword)
+        enabled = try c.value(.enabled, d.enabled)
+        // Auch Dezimalzahlen (z. B. 2.5) aus Hand-Configs: aufgerundet auf ganze Sekunden
+        searchSeconds = Self.seconds(Int((try c.value(.searchSeconds, Double(d.searchSeconds))).rounded(.up)))
+        maxResults = Self.results(try c.value(.maxResults, d.maxResults))
+    }
+
+    /// Sekunden im Bereich 1–60, 0 oder weniger = Standard.
+    public static func seconds(_ v: Int) -> Int {
+        v <= 0 ? defaultSeconds : min(secondsRange.upperBound, max(secondsRange.lowerBound, v))
+    }
+
+    /// Treffer im Bereich 5–200.
+    public static func results(_ v: Int) -> Int { min(resultsRange.upperBound, max(resultsRange.lowerBound, v)) }
+
+    /// Zeitbudget und Limit, wie die Suche sie nutzt (eingeklemmt, auch nach Änderung im Speicher).
+    public var budget: TimeInterval { TimeInterval(Self.seconds(searchSeconds)) }
+    public var limit: Int { Self.results(maxResults) }
 }
 
 /// Passwort-Manager. Ein Anbieter: an/aus und eigener Pfad zur CLI (leer = Standardorte).

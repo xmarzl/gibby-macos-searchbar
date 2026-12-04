@@ -97,14 +97,27 @@ public final class SearchEngine: @unchecked Sendable {
         var latest: SearchToken?
     }
 
-    /// Mails (Funktion „mail“): Recht prüfen (Festplattenvollzugriff, setzt die App) und Spotlight-Suche, für Tests austauschbar.
-    /// Beides läuft nur auf `mailQueue`, nie auf dem Hauptthread. Ohne Recht: keine Abfrage, keine Treffer.
+    /// Mails (Funktion „mail“): Recht prüfen (Festplattenvollzugriff, setzt die App) und Suche in den Mail-Dateien,
+    /// für Tests austauschbar. Beides läuft nur auf `mailQueue`, nie auf dem Hauptthread. Ohne Recht: keine Suche.
     public var mailAccess: @Sendable () -> Bool = { false }
-    /// Ergebnis mit Grund (Treffer, kein Index, Zeitlimit). Zeitlimit und leerer Index werden nicht gemerkt.
-    public var mailLookup: @Sendable (String, () -> Bool) -> MailLookup = { MailSearch.lookup($0, isCancelled: $1) }
-    /// Kurzform von `mailLookup` (Tests): Treffer, leer = nichts gefunden, nil = Zeitlimit.
+    /// Suchlauf: Text, Mail-Einstellungen (Zeitbudget, Trefferlimit; live aus der Config), Abbruch, Zwischenstand
+    /// (Treffer bis jetzt). Nur vollständige Ergebnisse werden für dieselbe Eingabe und dieselben Einstellungen weiterverwendet.
+    public var mailRunner: @Sendable (String, MailConfig, () -> Bool, ([MailMessage]) -> Void) -> MailLookup = {
+        MailSearch.lookup($0, config: $1, isCancelled: $2, progress: $3)
+    }
+    /// Suchlauf mit Standard-Einstellungen (Tests); Setzen ersetzt `mailRunner` und ignoriert die Einstellungen.
+    public var mailScan: @Sendable (String, () -> Bool, ([MailMessage]) -> Void) -> MailLookup {
+        get { { [run = mailRunner] in run($0, MailConfig(), $1, $2) } }
+        set { mailRunner = { text, _, cancelled, progress in newValue(text, cancelled, progress) } }
+    }
+    /// Suchlauf ohne Zwischenstände (Tests).
+    public var mailLookup: @Sendable (String, () -> Bool) -> MailLookup {
+        get { { [scan = mailScan] in scan($0, $1, { _ in }) } }
+        set { mailScan = { text, cancelled, _ in newValue(text, cancelled) } }
+    }
+    /// Kurzform von `mailLookup` (Tests): Treffer, leer = nichts gefunden, nil = unvollständig (Zeitbudget vorbei).
     public var mailSearch: @Sendable (String, () -> Bool) -> [MailMessage]? {
-        get { { [lookup = mailLookup] in lookup($0, $1).hits } }
+        get { { [lookup = mailLookup] in let l = lookup($0, $1); return l.cacheable ? l.hits : nil } }
         set { mailLookup = { MailLookup(newValue($0, $1)) } }
     }
     /// Letzte Treffer nur im Speicher, nie auf Platte; `latest` = neuester Lauf.
@@ -115,6 +128,8 @@ public final class SearchEngine: @unchecked Sendable {
     /// `authorized`: zuletzt im Hintergrund geprüftes Recht, nil = noch nicht geprüft.
     struct MailState: Sendable {
         var result: (query: String, lookup: MailLookup)?
+        /// Zeitbudget und Limit des Laufs zu `result`.
+        var settings: [Int] = []
         var authorized: Bool?
         var latest: SearchToken?
     }
@@ -477,11 +492,16 @@ public final class SearchEngine: @unchecked Sendable {
         }
     }
 
-    /// Mails: 200 ms nach der letzten Eingabe Recht prüfen, dann Spotlight fragen. Ein neuerer Lauf oder `cancel()`
-    /// bricht ab (auch eine laufende Abfrage). Gleiche Eingabe wie der letzte fertige Lauf: kein neuer Lauf.
+    /// Mails: 200 ms nach der letzten Eingabe Recht prüfen, dann die Mail-Dateien durchsuchen; Treffer erscheinen
+    /// schrittweise. Ein neuerer Lauf oder `cancel()` bricht ab (auch einen laufenden Suchlauf). Gleiche Eingabe wie der
+    /// letzte vollständige Lauf: kein neuer Lauf.
     private func mailRun(_ rest: String, route: SearchRoute, token: SearchToken, limit: Int,
                          onUpdate: @escaping @Sendable ([SearchResult]) -> Void) {
-        guard !rest.isEmpty, mailState.withLock({ $0.result?.query != rest || $0.result?.lookup.cacheable != true }) else { return }
+        let mail = current.mail
+        let settings = [Int(mail.budget), mail.limit]
+        guard !rest.isEmpty, mailState.withLock({
+            $0.result?.query != rest || $0.result?.lookup.cacheable != true || $0.settings != settings
+        }) else { return }
         mailState.withLock { s in
             s.latest?.cancel()
             s.latest = token
@@ -494,9 +514,17 @@ public final class SearchEngine: @unchecked Sendable {
                 if !authorized { s.result = nil }
             }
             if authorized {
-                let found = self.mailLookup(rest, { token.isCancelled })
+                let found = self.mailRunner(rest, mail, { token.isCancelled }) { hits in
+                    guard !token.isCancelled else { return }
+                    self.mailState.withLock { $0.result = (rest, .partial(hits)) }
+                    let cfg = self.current
+                    onUpdate(Array(self.local(route, cfg, self.activeWorkflows(cfg), limit: limit).prefix(limit)))
+                }
                 guard !token.isCancelled else { return }
-                self.mailState.withLock { $0.result = (rest, found) }
+                self.mailState.withLock { s in
+                    s.result = (rest, found)
+                    s.settings = settings
+                }
             }
             guard !token.isCancelled else { return }
             let cfg = self.current

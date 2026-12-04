@@ -110,16 +110,19 @@ Eigener macOS-Launcher. Suchleiste per Hotkey steuert den Mac.
 
 ## Umgesetzt: Mails (Stufe 9c)
 
-- Apple Mail über Spotlight (`MDQuery`, `kMDItemContentType == "com.apple.mail.emlx"`), kein Lesen von `~/Library/Mail`, kein AppleScript.
+- Apple Mail ohne Spotlight (P43): jede Suche liest die Mail-Dateien in `~/Library/Mail/V<n>` (`*.emlx`, `*.partial.emlx`) an Ort und Stelle, nur lesend. Nichts wird kopiert, extrahiert, gecacht oder auf Platte geschrieben; Dateiliste und Kopfdaten gelten nur für den laufenden Suchlauf. Kein AppleScript, kein `mdimport`.
+  - Symlinks werden nie verfolgt, jede Datei muss nach dem echten Pfad im Mail-Ordner liegen.
+  - Je Suchlauf: Dateien auflisten, Kopfzeilen (bis 32 KB je Datei) parallel lesen, nach `Date` absteigend sortieren, der Reihe nach prüfen; Textkörper (bis 512 KB, text/plain bevorzugt, sonst HTML grob als Text, QP/base64 und Zeichensätze dekodiert, Anhänge übersprungen) nur, wenn die Kopfzeilen nicht alle Wörter erfüllen.
 - `mail` (konfigurierbar), standardmäßig aus, nie im Standardmodus.
-  - Wörter UND-verknüpft, je Wort Betreff, Absender-Name, Inhalt (Wortanfang) oder Absender-Adresse (Teilstring), ohne Groß/Klein und Akzente.
-  - 200 ms nach der letzten Eingabe auf eigener Queue, neuere Eingabe bricht die laufende Abfrage ab; neueste zuerst, höchstens 20.
-  - Titel = Betreff, Untertitel = Absender und Datum, Icon der Mail-App.
-  - Enter öffnet `message://%3C<Message-ID>%3E` (ID prozentkodiert), ohne ID die emlx-Datei mit Mail; `⌘↩` zeigt die Datei im Finder.
+  - Wörter UND-verknüpft, je Wort Teilstring in Betreff, Absender (Name, Adresse) oder Textkörper, ohne Groß/Klein und Akzente (`grusse` findet „Grüße“, `gruesse` nicht).
+  - 200 ms nach der letzten Eingabe im Hintergrund, neuere Eingabe bricht den Suchlauf ab; Treffer erscheinen schrittweise, neueste zuerst, höchstens „Maximale Treffer“ (Standard 20, 5–200; die Leiste zeigt davon so viele, wie sie Zeilen hat).
+  - Zeitbudget „Maximale Suchdauer“ (Standard 3 s, 1–60 s, ganze Sekunden; 0 = Standard): danach die Treffer bis dahin plus Zeile „Durchsucht bis <Datum> – Suche eingrenzen“.
+  - Titel = Betreff, Untertitel = Absender und Datum, Icon der Mail-App. Große Schrift zeigt nie den Textkörper.
+  - Enter öffnet `message://%3C<Message-ID>%3E` (ID prozentkodiert), ohne ID die Datei im Finder; `⌘↩` zeigt die Datei im Finder.
   - Universal Actions: Betreff kopieren, Absender kopieren.
-- Recht: Festplattenvollzugriff (Prüfung ohne Systemdialog). Ohne Recht keine Abfrage, keine Treffer, keine Fehlerzeile.
+- Recht: Festplattenvollzugriff (Prüfung ohne Systemdialog). Ohne Recht kein Suchlauf, eine Zeile mit Weg zum Einrichtungsassistenten. Zeilen für „Mail-Ordner nicht gefunden“ und „Keine Mail gefunden“ (mit „N Mails durchsucht“).
 - Treffer nur im Speicher, nie auf Platte oder in Logs, nie gelernt, nie in Leer-Vorschlägen.
-- Einstellungen: eigene Seite „Mails“ (An/Aus, Keyword, Zugriff), Kachel in der Übersicht.
+- Einstellungen: eigene Seite „Mail“ (An/Aus, Keyword, Maximale Suchdauer, Maximale Treffer, Zugriff, Anzahl der Mail-Dateien; Werte gelten ab der nächsten Suche), Kachel in der Übersicht.
 
 ## Umgesetzt: Große Schrift, Wörterbuch, Suchverlauf (Stufe 13)
 

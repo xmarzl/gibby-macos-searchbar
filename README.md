@@ -11,7 +11,7 @@ Press <kbd>⌥</kbd> <kbd>Space</kbd>, type, hit <kbd>Return</kbd>.
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](#install)
 [![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)](Package.swift)
-[![Version 0.13.4](https://img.shields.io/badge/version-0.13.4-2ea44f)](releases/0.13.4)
+[![Version 0.13.5](https://img.shields.io/badge/version-0.13.5-2ea44f)](releases/0.13.5)
 [![License: PolyForm Noncommercial / Internal Use](https://img.shields.io/badge/license-PolyForm%20Noncommercial%20%2F%20Internal%20Use-blue)](LICENSE.md)
 
 [Features](#features) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Settings](#settings) · [Privacy](#privacy) · [Security](#security) · [Build](#build-from-source)
@@ -78,7 +78,7 @@ Type math right away, `12*7+3`, or use `=` for more, `= sqrt(2)`. <kbd>Return</k
 <td width="50%" valign="top">
 
 ### Mail
-`mail invoice`, `mail anna@`: messages from Apple Mail, matched by subject, sender and content, newest first. Off until you turn it on.
+`mail invoice`, `mail anna@`: messages from Apple Mail, matched by subject, sender and content, newest first. gibby reads the Apple Mail files directly, read-only, without Spotlight. Off until you turn it on. Settings, Mail: Maximum search time (default 3 s) and Maximum results (default 20).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/mail-dark.png">
@@ -194,7 +194,7 @@ Results you pick rise to the top for the same input. Optional: suggestions when 
 | `uuid`, `lower Hello`, your own keywords | Workflows: keyword runs a script (zsh, AppleScript, Python 3, JavaScript), output as notification, clipboard, paste or result list |
 | **Cmd+Right** on a result | Universal Actions: open with, reveal, copy path, Quick Look, trash; copy, paste, search, change case, save as snippet; plus your workflows |
 | `anna`, `contact anna@`, `contact 0170` | Contacts: names and companies in the normal search, the keyword also searches email and phone. Return opens the contact, Cmd+Right: email, call, message, Maps, copy |
-| `mail invoice`, `mail anna@` | Mail: messages from Apple Mail via the macOS metadata index, words match subject, sender (name and address) and content, newest first. Return opens the message in Mail, Cmd+Return reveals it in Finder, Cmd+Right: copy subject, copy sender |
+| `mail invoice`, `mail anna@` | Mail: messages from Apple Mail, read straight from its mail files (no Spotlight), words match subject, sender (name and address) and content, newest first. Each search runs at most 3 s and finds up to 20 messages (Settings, Mail: Maximum search time 1–60 s, Maximum results 5–200); if time runs out it tells you how far back it searched. Return opens the message in Mail (without a Message-ID it reveals the file), Cmd+Return reveals it in Finder, Cmd+Right: copy subject, copy sender |
 | `music`, `music next`, `music jazz` | Music: current track, play/pause, next, previous, volume, love; with text it searches songs, albums and playlists in your library, Return plays |
 | `pass`, `pass mail` | Passwords from 1Password (`op`) and Bitwarden/Vaultwarden (`bw`): Return copies the password, Cmd+Return the username, Cmd+Right: username, password, one-time code, website |
 | `ssh`, `ssh user@host:port` | SSH: saved hosts and free addresses, opened in your default terminal |
@@ -209,8 +209,8 @@ All system commands: `screensaver`, `trash`, `emptytrash`, `logout`, `sleep`, `s
 
 ### Download
 
-1. Get the latest zip from [`releases/0.13.4/`](releases/0.13.4): `gibby-0.13.4.zip` and `gibby-0.13.4.zip.sha256`.
-2. Optional: check it with `shasum -a 256 -c gibby-0.13.4.zip.sha256`.
+1. Get the latest zip from [`releases/0.13.5/`](releases/0.13.5): `gibby-0.13.5.zip` and `gibby-0.13.5.zip.sha256`.
+2. Optional: check it with `shasum -a 256 -c gibby-0.13.5.zip.sha256`.
 3. Unzip and move `gibby.app` to `~/Applications` (or any folder you can write to, so gibby can update itself).
 4. Open it. gibby is not notarized: if macOS refuses to open it, allow it under System Settings > Privacy & Security.
 
@@ -285,7 +285,7 @@ The clipboard history is off until you turn it on (Settings, Features, Clipboard
 
 Contacts are off until you turn them on (Settings, Contacts) and grant access in the setup assistant. gibby keeps the index in memory only and updates it when your address book changes. Music control is on by default and only queries the Music app while it is running and gibby has the Automation permission for Music; without it the bar shows "Allow Music".
 
-Mail search is off until you turn it on (Settings, Mail) and only runs after the keyword, never in the normal search. It needs Full Disk Access; without it there are no mail results. Results stay in memory only, never on disk or in logs, and gibby never learns them.
+Mail search is off until you turn it on (Settings, Mail) and only runs after the keyword, never in the normal search. It needs Full Disk Access; without it there are no mail results. It does not use Spotlight: each search reads the Apple Mail files (`.emlx` in `~/Library/Mail`) in place, read-only. Nothing is copied, extracted, indexed or cached; the file list and headers only live for the running search. Results stay in memory only, never on disk or in logs, and gibby never learns them.
 
 Passwords are off until you turn them on (Settings, Passwords). gibby talks to the official command line tools only: 1Password CLI `op` with the desktop app integration (Settings > Developer in 1Password, 1Password asks for Touch ID itself) and Bitwarden CLI `bw` (set your server, e.g. Vaultwarden, and log in with `bw config server` and `bw login` yourself). gibby looks in `/opt/homebrew/bin` and `/usr/local/bin`, or uses the path you set. For Bitwarden the bar shows "Unlock Bitwarden"; Return opens a secure field, the master password goes to `bw unlock` through a pipe (never on disk, in arguments or in the environment), and the session stays in memory only. It locks after 5 minutes idle (adjustable), when the screen locks and when gibby quits. The item list (title, username, URLs) stays in memory for at most 10 minutes, never on disk or in logs; passwords are fetched only when you copy them. Copied values are marked as concealed (your clipboard history skips them) and cleared after 30 seconds if the clipboard still holds them. gibby never pastes a password and never learns password results.
 

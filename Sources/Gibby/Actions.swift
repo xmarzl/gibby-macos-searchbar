@@ -61,13 +61,10 @@ enum Actions {
 
     // MARK: Mails
 
-    /// In Apple Mail öffnen: `message://` mit Message-ID, ohne ID die emlx-Datei mit Mail.
+    /// In Apple Mail öffnen: `message://` mit Message-ID; ohne ID (oder wenn das nicht klappt) die emlx-Datei im Finder zeigen.
     private static func mail(_ m: MailMessage) -> ActionOutcome {
         if let s = m.url, let url = URL(string: s), NSWorkspace.shared.open(url) { return .close(restoreFocus: false) }
-        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: MailSearch.appBundleID) else {
-            return .failed(L10n.t("app.action.openFailed"))
-        }
-        NSWorkspace.shared.open([URL(fileURLWithPath: m.path)], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: m.path)])
         return .close(restoreFocus: false)
     }
 

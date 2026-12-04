@@ -19,34 +19,11 @@ import os
     check(tile?.enabled == false && tile?.settingsPage == "mail" && SettingsPage.all.map(\.id).contains("mail"),
           "Übersicht: Kachel Mails (aus) mit eigener Seite")
 
-    // Abfrage-Aufbau: Wörter UND, je Wort Betreff/Name/Adresse/Inhalt ODER, ohne Groß/Klein und Akzente
-    let q = MailSearch.query("  Rechnung   anna@ ") ?? ""
-    check(q.hasPrefix(#"kMDItemContentType == "com.apple.mail.emlx" && "#), "Abfrage: nur com.apple.mail.emlx")
-    check(q.contains(#"(kMDItemSubject == "Rechnung*"cdw || kMDItemAuthors == "Rechnung*"cdw || kMDItemAuthorEmailAddresses == "*Rechnung*"cd || kMDItemTextContent == "Rechnung*"cdw)"#)
-          && q.contains(#"kMDItemAuthorEmailAddresses == "*anna@*"cd"#) && q.components(separatedBy: ") && (").count == 2,
-          "Abfrage: zwei Wörter UND-verknüpft, Betreff, Absender (Name, Adresse), Inhalt")
-    check(MailSearch.query("a\"b*c")?.contains(#"kMDItemSubject == "a\"b\*c*"cdw"#) == true, "Abfrage: Anführungszeichen und Stern maskiert")
-    check(MailSearch.query("   ") == nil && MailSearch.query("") == nil, "Abfrage: ohne Wörter keine Abfrage")
-
-    // Treffer-Mapping aus Fake-Attributen
+    // Mail-Felder (Spotlight-Abfrage und -Mapping entfernt, P43)
     let received = Date(timeIntervalSince1970: 1_790_000_000)
-    let m = MailSearch.message(path: "/tmp/1.emlx", attributes: [
-        "kMDItemSubject": "Ihre Rechnung", "kMDItemAuthors": ["Anna Beispiel"],
-        "kMDItemAuthorEmailAddresses": ["anna@example.com"], "com_apple_mail_dateReceived": received,
-        "kMDItemContentCreationDate": Date(timeIntervalSince1970: 1), "com_apple_mail_messageID": "<abc.1@example.com>",
-    ])
-    check(m.subject == "Ihre Rechnung" && m.senderName == "Anna Beispiel" && m.senderAddress == "anna@example.com"
-          && m.date == received && m.messageID == "abc.1@example.com" && m.path == "/tmp/1.emlx",
-          "Mapping: Betreff, Absender, Empfangsdatum, Message-ID ohne Klammern")
+    let m = MailMessage(path: "/tmp/1.emlx", subject: "Ihre Rechnung", senderName: "Anna Beispiel", senderAddress: "anna@example.com",
+                        date: received, messageID: "abc.1@example.com")
     check(m.sender == "Anna Beispiel" && m.senderLine == "Anna Beispiel <anna@example.com>", "Absender: Name, kopiert mit Adresse")
-    let bare = MailSearch.message(path: "/tmp/2.emlx", attributes: [
-        "kMDItemDisplayName": "Ohne Betreff-Feld", "kMDItemAuthorEmailAddresses": ["bob@example.com"],
-        "kMDItemContentCreationDate": received,
-    ])
-    check(bare.subject == "Ohne Betreff-Feld" && bare.sender == "bob@example.com" && bare.senderLine == "bob@example.com"
-          && bare.date == received && bare.messageID.isEmpty && bare.url == nil,
-          "Mapping: Anzeigename statt Betreff, Adresse statt Name, Erstelldatum, ohne Message-ID keine URL")
-    check(MailSearch.message(path: "/tmp/3.emlx", attributes: [:]).subject.isEmpty, "Mapping: leere Attribute")
 
     // URL-Bildung inkl. Escaping
     check(m.url == "message://%3Cabc.1@example.com%3E", "URL: message://%3C<id>%3E (\(m.url ?? "-"))")
