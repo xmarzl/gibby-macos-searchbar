@@ -346,7 +346,14 @@ enum SettingsStrings {
         "mail.ex.reveal": "Im Finder zeigen",
         "mail.ex.actions": "Betreff oder Absender kopieren",
         "mail.diag": "Spotlight-Index",
-        "mail.diag.hint": "Zeigt, wie viele Mails Spotlight für Apple Mail kennt.",
+        "mail.diag.hint": "Vergleicht die Mail-Dateien in ~/Library/Mail mit den Mails im Spotlight-Index und nennt den nächsten Schritt.",
+        "mail.reindex": "Index reparieren",
+        "mail.reindex.button": "Mail neu indexieren",
+        "mail.reindex.cancel": "Abbrechen",
+        "mail.reindex.hint": "Lässt Spotlight den Mail-Ordner neu einlesen (mdimport, ohne Passwort). Dauert bei großen Postfächern einige Minuten.",
+        "mail.spotlight": "Systemeinstellungen",
+        "mail.spotlight.button": "Spotlight-Einstellungen öffnen",
+        "mail.spotlight.hint": "Öffnet Systemeinstellungen > Spotlight: Mail bei den Suchergebnissen einschalten, ~/Library/Mail aus der Privatsphäre-Liste nehmen.",
         "dict.subtitle": "Wörter im macOS-Wörterbuch nachschlagen.",
         "dict.enabled": "Wörterbuch",
         "dict.enabled.hint": "Nur lokale Wörterbücher von macOS, ohne Internet.",
@@ -428,6 +435,10 @@ enum SettingsStrings {
         "info.permissions": "Berechtigungen",
         "info.setup": "Einrichtung",
         "info.setup.hint": "Öffnet den Einrichtungsassistenten für die Berechtigungen.",
+        // Fußleiste (P40)
+        "footer.line1": "gibby – Version {version} – {link}",
+        "footer.line2": "Free software but happy for donations!",
+        "footer.link.hint": "marcelldirbach.de im Browser öffnen",
     ]
 
     static let en: [String: String] = [
@@ -760,7 +771,14 @@ enum SettingsStrings {
         "mail.ex.reveal": "Show in Finder",
         "mail.ex.actions": "Copy subject or sender",
         "mail.diag": "Spotlight Index",
-        "mail.diag.hint": "Shows how many messages Spotlight knows for Apple Mail.",
+        "mail.diag.hint": "Compares the mail files in ~/Library/Mail with the messages in the Spotlight index and names the next step.",
+        "mail.reindex": "Repair Index",
+        "mail.reindex.button": "Reindex Mail",
+        "mail.reindex.cancel": "Cancel",
+        "mail.reindex.hint": "Lets Spotlight read the mail folder again (mdimport, no password). Large mailboxes take a few minutes.",
+        "mail.spotlight": "System Settings",
+        "mail.spotlight.button": "Open Spotlight Settings",
+        "mail.spotlight.hint": "Opens System Settings > Spotlight: turn on Mail in the search results, remove ~/Library/Mail from the privacy list.",
         "dict.subtitle": "Look up words in the macOS dictionary.",
         "dict.enabled": "Dictionary",
         "dict.enabled.hint": "Only the local macOS dictionaries, no internet.",
@@ -842,5 +860,9 @@ enum SettingsStrings {
         "info.permissions": "Permissions",
         "info.setup": "Setup",
         "info.setup.hint": "Opens the setup assistant for permissions.",
+        // Fußleiste (P40)
+        "footer.line1": "gibby – Version {version} – {link}",
+        "footer.line2": "Free software but happy for donations!",
+        "footer.link.hint": "Open marcelldirbach.de in your browser",
     ]
 }

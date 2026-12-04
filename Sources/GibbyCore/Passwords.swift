@@ -205,6 +205,12 @@ public enum CommandRunner {
         public let output: String
         public let error: String
         public var timedOut: Bool { status == 124 }
+
+        public init(status: Int32, output: String, error: String) {
+            self.status = status
+            self.output = output
+            self.error = error
+        }
     }
 
     /// `input`: kleine Daten für stdin (höchstens `maxInput`); vollständig geschrieben, höchstens bis zum Zeitlimit.

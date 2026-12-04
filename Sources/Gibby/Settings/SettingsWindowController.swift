@@ -73,7 +73,8 @@ enum SettingsPane: String, CaseIterable {
 final class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
 
-    private let root = SettingsRootController()
+    private let frame = SettingsFrameController()
+    private var root: SettingsRootController { frame.root }
 
     private init() {
         let window = SettingsWindow(
@@ -83,10 +84,10 @@ final class SettingsWindowController: NSWindowController {
         window.isReleasedWhenClosed = false
         window.toolbarStyle = .unified
         window.titlebarAppearsTransparent = true
-        window.contentViewController = root
+        window.contentViewController = frame
         window.setContentSize(NSSize(width: 920, height: 640))
-        // Reiter der Funktionen kürzen nie: Platz für alle Titel (de) neben der Seitenleiste
-        window.minSize = NSSize(width: 860, height: 480)
+        // Reiter der Funktionen kürzen nie: Platz für alle Titel (de) neben der Seitenleiste; Höhe plus Fußleiste
+        window.minSize = NSSize(width: 860, height: 480 + SettingsFooter.height)
         window.center()
         window.setFrameAutosaveName("GibbySettings")
         super.init(window: window)
@@ -107,7 +108,10 @@ final class SettingsWindowController: NSWindowController {
             MainActor.assumeIsolated { self?.root.refresh() }
         }
         center.addObserver(forName: L10n.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.root.languageChanged() }
+            MainActor.assumeIsolated {
+                self?.root.languageChanged()
+                self?.frame.footer.reload()
+            }
         }
         center.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyTheme(rebuild: true) }
@@ -123,7 +127,10 @@ final class SettingsWindowController: NSWindowController {
         GStyle.reload()
         window?.appearance = GStyle.theme.nsAppearance
         window?.backgroundColor = GStyle.background
-        if rebuild { root.languageChanged() }
+        if rebuild {
+            root.languageChanged()
+            frame.footer.reload()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -133,6 +140,36 @@ final class SettingsWindowController: NSWindowController {
         NSApp.activate()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// Fensterinhalt: Seitenleiste und Seiten (oben), feste Fußleiste über die volle Breite (unten).
+@MainActor
+final class SettingsFrameController: NSViewController {
+    let root = SettingsRootController()
+    let footer = SettingsFooterView()
+
+    init() { super.init(nibName: nil, bundle: nil) }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let v = NSView()
+        addChild(root)
+        for sub in [root.view, footer] {
+            sub.translatesAutoresizingMaskIntoConstraints = false
+            v.addSubview(sub)
+        }
+        NSLayoutConstraint.activate([
+            root.view.topAnchor.constraint(equalTo: v.topAnchor),
+            root.view.leadingAnchor.constraint(equalTo: v.leadingAnchor),
+            root.view.trailingAnchor.constraint(equalTo: v.trailingAnchor),
+            root.view.bottomAnchor.constraint(equalTo: footer.topAnchor),
+            footer.leadingAnchor.constraint(equalTo: v.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: v.trailingAnchor),
+            footer.bottomAnchor.constraint(equalTo: v.bottomAnchor),
+        ])
+        view = v
     }
 }
 

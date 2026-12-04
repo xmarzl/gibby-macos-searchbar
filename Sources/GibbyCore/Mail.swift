@@ -215,3 +215,202 @@ public enum MailSearch {
         }.map(\.element)
     }
 }
+
+// MARK: Mail-Index: Diagnose und Reparatur (Einstellungen > Mail)
+
+/// Mail-Ordner `~/Library/Mail/V<n>`: nur Dateinamen gezählt, nie Inhalte gelesen.
+public struct MailFolder: Sendable, Equatable {
+    /// Ordner `V<n>` (höchste Version); nil: Mail nicht eingerichtet.
+    public var path: String?
+    /// Kein Leserecht (Festplattenvollzugriff fehlt).
+    public var denied: Bool
+    /// Anzahl `.emlx`-Dateien; `more`: Grenze (Einträge oder Zeit) erreicht, also „mehr als `count`“.
+    public var count: Int
+    public var more: Bool
+    /// Eine `.emlx`-Datei für die Stichprobe per `mdls` (nur ihr Inhaltstyp wird abgefragt).
+    public var sample: String?
+
+    public init(path: String? = nil, denied: Bool = false, count: Int = 0, more: Bool = false, sample: String? = nil) {
+        self.path = path
+        self.denied = denied
+        self.count = count
+        self.more = more
+        self.sample = sample
+    }
+}
+
+/// Indexierung des Datenträgers laut `mdutil -s`.
+public enum SpotlightIndexing: Sendable, Equatable { case on, off, unknown }
+
+/// Zustand des Mail-Index: nur Zahlen und Zustände.
+public enum MailIndexHealth: Sendable, Equatable {
+    case notSetUp
+    case denied
+    case spotlightOff(volume: String)
+    case notIndexed(files: Int, more: Bool)
+    case partial(indexed: Int, files: Int, more: Bool)
+    case complete(Int)
+    case unknown
+}
+
+/// Ergebnis von „Mail neu indexieren“.
+public enum MailReindexResult: Sendable, Equatable {
+    case done, timedOut, cancelled
+    /// Rückgabecode und gekürzte Fehlermeldung (ohne Pfade, nur die erste Zeile).
+    case failed(status: Int32, message: String)
+}
+
+/// Diagnose und Reparatur des Mail-Index. Alles blockierend: nur im Hintergrund aufrufen.
+/// `mdutil`, `mdls` und `mdimport` laufen über `Run` (Tests: Fakes), ohne Shell, ohne Root.
+public enum MailIndex {
+    /// Programm, Argumente, Zeitlimit, Abbruch.
+    public typealias Run = @Sendable (_ executable: String, _ arguments: [String], _ timeout: TimeInterval,
+                                      _ isCancelled: () -> Bool) -> CommandRunner.Output
+    public static let system: Run = { CommandRunner.run($0, $1, timeout: $2, maxOutput: 64 << 10, isCancelled: $3) }
+
+    public static let mdutil = "/usr/bin/mdutil", mdls = "/usr/bin/mdls", mdimport = "/usr/bin/mdimport"
+    /// Grenzen der Dateizählung.
+    public static let scanLimit = 500_000
+    public static let scanTimeout: TimeInterval = 5
+    /// Zeitlimit für `mdutil -s` und `mdls`.
+    static let probeTimeout: TimeInterval = 10
+    /// Zeitlimit für `mdimport` (große Postfächer).
+    public static let reindexTimeout: TimeInterval = 15 * 60
+
+    /// Systemeinstellungen > Spotlight (Suchergebnisse und Privatsphäre auf derselben Seite). Kennung laut
+    /// `legacyBundleIdentifier` der Erweiterung `com.apple.Spotlight-Settings.extension`; gilt auch für ältere Systeme.
+    public static let settingsURL = "x-apple.systempreferences:com.apple.preference.spotlight"
+
+    /// Zählt `.emlx` unter `<home>/Library/Mail/V<n>` (höchstes n), nur Namen. Grenze `limit` Einträge oder `timeout`.
+    public static func scan(home: String, limit: Int = scanLimit, timeout: TimeInterval = scanTimeout) -> MailFolder {
+        let fm = FileManager.default
+        let mail = (home as NSString).appendingPathComponent("Library/Mail")
+        let names: [String]
+        do { names = try fm.contentsOfDirectory(atPath: mail) } catch { return MailFolder(denied: isPermission(error)) }
+        guard let v = names.compactMap({ $0.first == "V" ? Int($0.dropFirst()) : nil }).max() else { return MailFolder() }
+        let root = (mail as NSString).appendingPathComponent("V\(v)")
+        var denied = false
+        do { _ = try fm.contentsOfDirectory(atPath: root) } catch { return MailFolder(path: root, denied: isPermission(error)) }
+        guard let e = fm.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles],
+                                    errorHandler: { _, error in if isPermission(error) { denied = true }; return true }) else {
+            return MailFolder(path: root)
+        }
+        var out = MailFolder(path: root)
+        let deadline = Date().addingTimeInterval(timeout)
+        var visited = 0
+        while let url = e.nextObject() as? URL {
+            visited += 1
+            if visited > limit || (visited % 1000 == 0 && Date() >= deadline) { out.more = true; break }
+            guard url.lastPathComponent.hasSuffix(".emlx") else { continue }
+            out.count += 1
+            if out.sample == nil { out.sample = url.path }
+        }
+        out.denied = denied && out.count == 0
+        return out
+    }
+
+    static func isPermission(_ error: Error) -> Bool {
+        let e = error as NSError
+        if e.domain == NSCocoaErrorDomain, e.code == NSFileReadNoPermissionError { return true }
+        let posix = (e.domain == NSPOSIXErrorDomain ? e : e.userInfo[NSUnderlyingErrorKey] as? NSError)
+        return posix?.domain == NSPOSIXErrorDomain && [Int(EPERM), Int(EACCES)].contains(posix?.code ?? 0)
+    }
+
+    /// Datenträger eines Pfads (z. B. `/System/Volumes/Data`), sonst `/`.
+    public static func volume(of path: String) -> String {
+        (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeURLKey]).volume?.path) ?? "/"
+    }
+
+    /// `mdutil -s <Datenträger>` (nur lesen).
+    public static func spotlight(volume: String, run: Run = system) -> SpotlightIndexing {
+        let r = run(mdutil, ["-s", volume], probeTimeout, { false })
+        return r.status == 0 ? parseStatus(r.output) : .unknown
+    }
+
+    /// „Indexing enabled.“ = an; „… disabled.“ = aus; sonst unbekannt.
+    public static func parseStatus(_ text: String) -> SpotlightIndexing {
+        let t = text.lowercased()
+        if t.contains("indexing enabled") { return .on }
+        return t.contains("disabled") ? .off : .unknown
+    }
+
+    /// Stichprobe: Inhaltstyp einer emlx laut `mdls` (nur dieses Attribut). true: im Index, false: nicht, nil: unklar.
+    public static func sampleIndexed(_ path: String, run: Run = system) -> Bool? {
+        let r = run(mdls, ["-name", "kMDItemContentType", "-raw", path], probeTimeout, { false })
+        guard r.status == 0 else { return nil }
+        let value = r.output.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0")))
+        if value == MailSearch.contentType { return true }
+        return value == "(null)" || value.isEmpty ? false : nil
+    }
+
+    /// Zustandsmaschine (rein): Recht, Dateizahl, Datenträger, Indexzahl (nil: unbekannt), Stichprobe.
+    public static func health(folder: MailFolder, indexed: Int?, spotlight: SpotlightIndexing, authorized: Bool,
+                              sampleIndexed: Bool? = nil, volume: String = "/") -> MailIndexHealth {
+        guard authorized, !folder.denied else { return .denied }
+        guard folder.path != nil, folder.count > 0 else { return .notSetUp }
+        if spotlight == .off { return .spotlightOff(volume: volume) }
+        let n = folder.count
+        guard let indexed else { return sampleIndexed == false ? .notIndexed(files: n, more: folder.more) : .unknown }
+        if indexed == 0 { return .notIndexed(files: n, more: folder.more) }
+        return indexed >= n ? .complete(indexed) : .partial(indexed: indexed, files: n, more: folder.more)
+    }
+
+    /// Ganze Diagnose: ohne Recht nichts anfassen; dann Dateien zählen, `mdutil`, Indexzahl, bei unklarer Zahl `mdls`.
+    public static func diagnose(home: String = NSHomeDirectory(), authorized: Bool, run: Run = system,
+                                indexed: () -> Int? = { MailSearch.indexedCount() }) -> (health: MailIndexHealth, folder: String?) {
+        guard authorized else { return (.denied, nil) }
+        let folder = scan(home: home)
+        guard let path = folder.path, !folder.denied, folder.count > 0 else {
+            return (health(folder: folder, indexed: nil, spotlight: .unknown, authorized: true), folder.path)
+        }
+        let vol = volume(of: path)
+        let state = spotlight(volume: vol, run: run)
+        guard state != .off else { return (.spotlightOff(volume: vol), path) }
+        let count = indexed()
+        let sample = count == nil ? folder.sample.flatMap { sampleIndexed($0, run: run) } : nil
+        return (health(folder: folder, indexed: count, spotlight: state, authorized: true, sampleIndexed: sample, volume: vol), path)
+    }
+
+    /// `mdimport -i <Mail-Ordner>` mit Benutzerrechten, Zeitlimit und Abbruch.
+    public static func reindex(folder: String, run: Run = system, timeout: TimeInterval = reindexTimeout,
+                               isCancelled: @escaping @Sendable () -> Bool = { false }) -> MailReindexResult {
+        guard folder.hasPrefix("/") else { return .failed(status: -1, message: "") }
+        let r = run(mdimport, ["-i", folder], timeout, isCancelled)
+        if isCancelled() { return .cancelled }
+        if r.timedOut { return .timedOut }
+        return r.status == 0 ? .done : .failed(status: r.status, message: errorSummary(r.error))
+    }
+
+    /// Erste nichtleere Zeile, Wörter mit `/` (Pfade) durch „…“ ersetzt, höchstens `limit` Zeichen.
+    public static func errorSummary(_ text: String, limit: Int = 120) -> String {
+        let line = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+        let clean = line.split(separator: " ").map { $0.contains("/") ? "…" : String($0) }.joined(separator: " ")
+        return clean.count > limit ? String(clean.prefix(limit - 1)) + "…" : clean
+    }
+
+    /// Text der Diagnosezeile (Sprache der App).
+    public static func text(_ h: MailIndexHealth) -> String {
+        func num(_ n: Int) -> String { n.formatted(.number.locale(Locale(identifier: L10n.language))) }
+        func files(_ n: Int, _ more: Bool) -> String { more ? L10n.t("mail.diag.more", ["count": num(n)]) : num(n) }
+        return switch h {
+        case .notSetUp: L10n.t("mail.diag.notSetUp")
+        case .denied: L10n.t("mail.diag.denied")
+        case .spotlightOff(let v): L10n.t("mail.diag.spotlightOff", ["volume": v])
+        case .notIndexed(let n, let more): L10n.t("mail.diag.notIndexed", ["files": files(n, more)])
+        case .partial(let i, let n, let more): L10n.t("mail.diag.partial", ["indexed": num(i), "files": files(n, more)])
+        case .complete(let n): L10n.t("mail.diag.complete", ["count": num(n)])
+        case .unknown: L10n.t("mail.diag.unknown")
+        }
+    }
+
+    /// Text zum Ergebnis von „Mail neu indexieren“; nil bei Erfolg (dann zählt die neue Diagnose).
+    public static func text(_ r: MailReindexResult) -> String? {
+        switch r {
+        case .done: nil
+        case .timedOut: L10n.t("mail.reindex.timeout")
+        case .cancelled: L10n.t("mail.reindex.cancelled")
+        case .failed(let status, let message):
+            L10n.t("mail.reindex.failed", ["code": String(status), "error": message.isEmpty ? "-" : message])
+        }
+    }
+}
