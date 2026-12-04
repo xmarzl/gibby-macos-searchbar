@@ -21,9 +21,7 @@ final class ExclusionsPage: FormPage {
             self?.presentAsSheet(ListSheet(title: title, size: NSSize(width: 560, height: 380), owner: editor, body: editor.view,
                                            onClose: { [weak self] in self?.binder.refresh() }))
         }
-        let r = FormRow(label: title, control: edit,
-                        icon: SettingsStyle.badge(kind == .apps ? "app.badge.checkmark" : "folder.fill", .systemRed, size: 22))
-        let terms = [title, hint].joined(separator: " ")
-        add(r) { q in settingsMatches(terms, q) || ConfigStore.shared.config[keyPath: kp].contains { settingsMatches($0, q) } }
+        row(title, edit, icon: SettingsStyle.badge(kind == .apps ? "app.badge.checkmark" : "folder.fill", .systemRed, size: 22),
+            hint: hint) { q in ConfigStore.shared.config[keyPath: kp].contains { settingsMatches($0, q) } }
     }
 }

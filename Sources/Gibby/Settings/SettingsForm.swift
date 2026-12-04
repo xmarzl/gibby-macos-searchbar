@@ -381,13 +381,32 @@ final class Tooltip {
         objc_setAssociatedObject(view, &HintTracker.key, tracker, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
-    func schedule(_ hint: String, for view: NSView) {
+    /// Hinweis für ein Control: eigener Tooltip (`attach`), sonst der Hinweis der umgebenden Zeile.
+    static func hint(for view: NSView) -> String? {
+        if let t = objc_getAssociatedObject(view, &HintTracker.key) as? HintTracker { return t.hint }
+        var v: NSView? = view
+        while let cur = v {
+            if let h = (cur as? HoverView)?.hint, !h.isEmpty { return h }
+            v = cur.superview
+        }
+        return nil
+    }
+
+    /// Tastaturfokus wie Hover: Fokus per Tab zeigt den Hinweis unter dem Control, Fokusverlust blendet ihn aus.
+    /// Fokus per Mausklick zeigt nichts (der Klick bedient das Control).
+    static func focus(_ view: NSView, _ on: Bool) {
+        guard on else { return shared.cancel(for: view) }
+        guard NSApp?.currentEvent?.type == .keyDown, let hint = hint(for: view) else { return }
+        shared.schedule(hint, for: view, atMouse: false)
+    }
+
+    func schedule(_ hint: String, for view: NSView, atMouse: Bool = true) {
         timer?.invalidate()
         owner = view
         timer = Timer.scheduledTimer(withTimeInterval: Self.delay, repeats: false) { [weak self, weak view] _ in
             MainActor.assumeIsolated {
                 guard let self, let view, self.owner === view else { return }
-                self.show(hint, below: view)
+                self.show(hint, below: view, atMouse: atMouse)
             }
         }
     }
@@ -444,14 +463,13 @@ final class Tooltip {
         return p
     }
 
-    private func show(_ hint: String, below view: NSView) {
+    private func show(_ hint: String, below view: NSView, atMouse: Bool) {
         guard let window = view.window else { return }
         _ = panel
         text.stringValue = hint
         let size = panel.contentView?.fittingSize ?? NSSize(width: 200, height: 30)
         let anchor = window.convertToScreen(view.convert(view.bounds, to: nil))
-        let mouse = NSEvent.mouseLocation
-        var origin = NSPoint(x: mouse.x - 14, y: anchor.minY - size.height - 4)
+        var origin = NSPoint(x: atMouse ? NSEvent.mouseLocation.x - 14 : anchor.minX, y: anchor.minY - size.height - 4)
         if let screen = window.screen?.visibleFrame {
             if origin.y < screen.minY { origin.y = anchor.maxY + 4 }
             origin.x = min(max(screen.minX + 4, origin.x), screen.maxX - size.width - 4)
@@ -465,9 +483,9 @@ final class Tooltip {
 
 /// Tracking-Besitzer für Tooltips an fremden Controls.
 @MainActor
-private final class HintTracker: NSResponder {
+fileprivate final class HintTracker: NSResponder {
     nonisolated(unsafe) static var key = 0
-    private let hint: String
+    let hint: String
     private weak var view: NSView?
 
     init(_ hint: String, _ view: NSView) {
@@ -511,9 +529,14 @@ final class FormRow: HoverView {
     }
 
     /// `toggle`: An/Aus-Schalter ganz links (vor Icon und Titel), einheitlich auf allen Seiten.
-    init(label: String, control: NSView?, icon: NSImage? = nil, hint: String? = nil, toggle: GSwitch? = nil) {
+    /// `hint`: Tooltip der Zeile (Hover und Tastaturfokus) und zugleich VoiceOver-Hilfe der Controls.
+    /// `tooltip: false` zeigt ihn nicht, VoiceOver liest ihn trotzdem.
+    init(label: String, control: NSView?, icon: NSImage? = nil, hint: String? = nil, toggle: GSwitch? = nil,
+         tooltip: Bool = true) {
         super.init(frame: .zero)
-        self.hint = hint
+        let hint = hint.flatMap { $0.isEmpty ? nil : $0 }
+        self.hint = tooltip ? hint : nil
+        if let hint { Self.help(hint, [toggle, control].compactMap { $0 }) }
         translatesAutoresizingMaskIntoConstraints = false
         let text = SettingsStyle.label(label)
         var lead = leadingAnchor
@@ -568,6 +591,24 @@ final class FormRow: HoverView {
             text.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -SettingsStyle.inset).isActive = true
         }
         setAccessibilityElement(false)
+    }
+
+    /// Hinweis als VoiceOver-Hilfe: an Controls direkt, in Stapeln an deren Controls (eine Ebene tief).
+    static func help(_ hint: String, _ views: [NSView]) {
+        for v in views {
+            if isControl(v) { v.setAccessibilityHelp(hint) } else { v.subviews.filter(isControl).forEach { $0.setAccessibilityHelp(hint) } }
+        }
+    }
+
+    /// Bedienbar: Schalter, Knopf, Auswahl, Feld (keine reinen Beschriftungen).
+    static func isControl(_ v: NSView) -> Bool {
+        if let f = v as? NSTextField { return f.isEditable }
+        return v is GControl || v is NSButton
+    }
+
+    /// Hat die Zeile etwas zu bedienen (Schalter oder Control, auch in Stapeln)?
+    static func isInteractive(_ control: NSView?, toggle: GSwitch?) -> Bool {
+        toggle != nil || control.map { isControl($0) || $0.subviews.contains(where: isControl) } ?? false
     }
 
     /// Block über die volle Breite (Tabelle, Galerie, Beispiel).
@@ -774,24 +815,25 @@ class FormPage: NSViewController, SettingsPageController {
         sections.append(Section(view: box, group: group, title: title ?? ""))
     }
 
+    /// Einstellungszeile. Ein GSwitch als `control` wandert nach links (`toggle`).
+    /// Standard: jede Zeile mit Control hat einen `hint` (ein Satz). Er erscheint als Tooltip bei Hover und
+    /// Tastaturfokus, VoiceOver liest ihn als Hilfe, die Suche findet ihn. Ausnahmen (selbsterklärende Knöpfe wie
+    /// Papierkorb, reine Anzeigen) setzen `tooltip: false` oder lassen `hint` weg; der Selbsttest (Phase 20) kennt sie
+    /// mit Namen. `matches` ergänzt die Suche (z. B. Einträge einer Liste).
     @discardableResult
-    /// Ein GSwitch als `control` wandert nach links (`toggle`). Buttons erklären sich selbst: kein Tooltip,
-    /// der Hinweis bleibt aber suchbar. `tooltip: false` unterdrückt ihn auch sonst.
     func row(_ label: String, _ control: NSView?, icon: NSImage? = nil, hint: String? = nil,
-             terms: String = "", toggle: GSwitch? = nil, tooltip: Bool = true) -> FormRow {
+             terms: String = "", toggle: GSwitch? = nil, tooltip: Bool = true,
+             matches: ((String) -> Bool)? = nil) -> FormRow {
         var control = control, toggle = toggle
         if toggle == nil, let sw = control as? GSwitch { toggle = sw; control = nil }
-        let showHint = tooltip && !(control is GButton)
-        let r = FormRow(label: label, control: control, icon: icon, hint: showHint ? hint : nil, toggle: toggle)
-        // Hinweis auch ohne Hover: VoiceOver liest ihn als Hilfe des Controls.
-        if let hint, !hint.isEmpty {
-            for v in [toggle, control].compactMap({ $0 }) {
-                if v is GControl || v is NSTextField || v is NSButton { v.setAccessibilityHelp(hint) }
-                else { v.subviews.filter { $0 is GControl || $0 is NSTextField }.forEach { $0.setAccessibilityHelp(hint) } }
-            }
+        #if DEBUG
+        if tooltip, hint?.isEmpty ?? true, FormRow.isInteractive(control, toggle: toggle) {
+            NSLog("gibby: Einstellungszeile „%@“ ohne Hinweis (Tooltip-Standard)", label)
         }
+        #endif
+        let r = FormRow(label: label, control: control, icon: icon, hint: hint, toggle: toggle, tooltip: tooltip)
         let text = [label, hint ?? "", terms].joined(separator: " ")
-        add(r) { settingsMatches(text, $0) }
+        add(r) { settingsMatches(text, $0) || matches?($0) == true }
         return r
     }
 

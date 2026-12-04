@@ -42,21 +42,22 @@ final class ClipboardPage: FormPage {
             icon: badge("list.number", .systemBrown), hint: S("clip.max.hint"), terms: "maxEntries")
 
         section(S("clip.types"))
-        row(S("clip.text"), binder.toggle(\.clipboard.text), icon: badge("text.alignleft", .systemBlue), terms: "Text")
-        row(S("clip.images"), binder.toggle(\.clipboard.images), icon: badge("photo.fill", .systemPurple), terms: "Images Bilder")
-        row(S("clip.files"), binder.toggle(\.clipboard.files), icon: badge("doc.fill", .systemTeal), terms: "Files Dateien")
+        row(S("clip.text"), binder.toggle(\.clipboard.text), icon: badge("text.alignleft", .systemBlue), hint: S("clip.text.hint"), terms: "Text")
+        row(S("clip.images"), binder.toggle(\.clipboard.images), icon: badge("photo.fill", .systemPurple), hint: S("clip.images.hint"),
+            terms: "Images Bilder")
+        row(S("clip.files"), binder.toggle(\.clipboard.files), icon: badge("doc.fill", .systemTeal), hint: S("clip.files.hint"), terms: "Files Dateien")
 
         section(S("clip.privacy"))
         let apps = countAndButton(binder, count: { S("clip.apps.count", ["n": String(ConfigStore.shared.config.clipboard.excludedApps.count)]) },
                                   button: S("edit"), symbol: "list.bullet") { [weak self] in self?.showExcludedApps() }
         row(S("clip.apps"), apps, icon: badge("hand.raised.fill", .systemRed), hint: S("clip.apps.hint"),
-            terms: "Exclude Ausschluss Passwörter Schlüsselbund Keychain", tooltip: false)
+            terms: "Exclude Ausschluss Passwörter Schlüsselbund Keychain")
 
         section(S("clip.history"))
         let history = countAndButton(binder, count: { [weak self] in S("clip.count", ["n": String(self?.store?.entries.count ?? 0)]) },
                                      button: S("learn.show"), symbol: "list.bullet") { [weak self] in self?.showHistory() }
-        row(S("clip.entries"), history, icon: badge("clock.arrow.circlepath", .systemBrown), terms: "History Verlauf",
-            tooltip: false)
+        row(S("clip.entries"), history, icon: badge("clock.arrow.circlepath", .systemBrown), hint: S("clip.entries.hint"),
+            terms: "History Verlauf")
         let clear = ConfirmControl(binder, button: S("clip.clear"), symbol: "trash", ask: S("clip.clear.ask"),
                                    confirm: S("clip.clear.confirm"), done: S("clip.clear.done")) { [weak self] in
             self?.store?.clear()
@@ -253,8 +254,8 @@ final class SnippetsPage: FormPage {
             icon: badge("character.cursor.ibeam", .systemGray), hint: S("snip.keyword.hint"), terms: "Keyword " + s.keyword)
         let list = countAndButton(binder, count: { S("snip.count", ["n": String(ConfigStore.shared.config.snippets.items.count)]) },
                                   button: S("edit"), symbol: "pencil") { [weak self] in self?.showEditor() }
-        row(S("snip.list"), list, icon: badge("list.bullet.rectangle.fill", .systemMint), terms: "Snippets Liste",
-            tooltip: false)
+        row(S("snip.list"), list, icon: badge("list.bullet.rectangle.fill", .systemMint), hint: S("snip.list.hint"),
+            terms: "Snippets Liste")
 
         examples([
             ("{date}", S("snip.ph.date")), ("{time}", S("snip.ph.time")), ("{datetime}", S("snip.ph.datetime")),
@@ -314,9 +315,10 @@ final class SnippetsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate
         form.alignment = .leading
         form.spacing = 0
         form.translatesAutoresizingMaskIntoConstraints = false
-        for (label, field) in [(S("snip.name"), name), (S("snip.kw"), keyword), (S("snip.collection"), collection)] {
+        for (label, field, hint) in [(S("snip.name"), name, S("name.hint")), (S("snip.kw"), keyword, S("snip.kw.hint")),
+                                     (S("snip.collection"), collection, S("snip.collection.hint"))] {
             field.widthAnchor.constraint(equalToConstant: 260).isActive = true
-            let r = FormRow(label: label, control: field)
+            let r = FormRow(label: label, control: field, hint: hint)
             r.highlightsOnHover = false
             r.heightAnchor.constraint(equalToConstant: SettingsStyle.rowHeight).isActive = true
             form.addArrangedSubview(r)

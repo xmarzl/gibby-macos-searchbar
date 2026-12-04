@@ -13,7 +13,8 @@ final class DictionaryPage: FormPage {
             icon: SettingsStyle.badge("character.book.closed.fill", .systemOrange, size: 22),
             hint: S("dict.enabled.hint"), terms: "Dictionary Wörterbuch define Definition")
         row(S("dict.keyword"), binder.text(width: 110, mono: true, \.dictionary.keyword),
-            icon: SettingsStyle.badge("character.cursor.ibeam", .systemGray, size: 22), terms: "Keyword " + kw)
+            icon: SettingsStyle.badge("character.cursor.ibeam", .systemGray, size: 22), hint: S("dict.keyword.hint"),
+            terms: "Keyword " + kw)
 
         examples([
             (kw + " " + S("dict.ex.q"), S("dict.ex.define")),

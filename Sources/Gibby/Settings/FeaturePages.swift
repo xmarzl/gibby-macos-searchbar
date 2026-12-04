@@ -212,6 +212,7 @@ final class SystemPage: FormPage {
             enabled.setAccessibilityLabel(S("ax.enabled", ["name": title]))
             keyword.setAccessibilityLabel(S("ax.keyword", ["name": title]))
             confirm.setAccessibilityLabel(S("ax.ask", ["name": title]))
+            FormRow.help(S("system.row.hint"), [enabled, keyword])
             confirm.setAccessibilityHelp(S("system.confirm.hint"))
             let line = NSStackView(views: [enabled, SettingsStyle.imageView(SettingsStyle.badge(Self.symbol(cmd), Self.color(cmd), size: 22), size: 22),
                                            SettingsStyle.label(title), keyword, confirm])
@@ -222,7 +223,7 @@ final class SystemPage: FormPage {
             line.edgeInsets = NSEdgeInsets(top: 0, left: SettingsStyle.inset - GControl.pad, bottom: 0, right: SettingsStyle.inset)
             line.heightAnchor.constraint(equalToConstant: SettingsStyle.rowHeight).isActive = true
             let text = [title, cmd.rawValue, current, S("system.ask")].joined(separator: " ")
-            let r = block(line) { settingsMatches(text, $0) }
+            let r = block(line, hint: S("system.row.hint")) { settingsMatches(text, $0) }
             r.highlightsOnHover = true
         }
         let s = ConfigStore.shared.config.system

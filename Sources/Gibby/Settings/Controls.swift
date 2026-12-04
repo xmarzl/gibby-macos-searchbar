@@ -123,8 +123,8 @@ class GControl: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { isEnabled }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func becomeFirstResponder() -> Bool { needsDisplay = true; return true }
-    override func resignFirstResponder() -> Bool { needsDisplay = true; return true }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; Tooltip.focus(self, true); return true }
+    override func resignFirstResponder() -> Bool { needsDisplay = true; Tooltip.focus(self, false); return true }
     var isFocused: Bool { window?.isKeyWindow == true && window?.firstResponder === self }
     /// Zeichenfläche ohne Fokusabstand.
     var body: NSRect { bounds.insetBy(dx: Self.pad, dy: Self.pad) }
@@ -793,8 +793,16 @@ final class GTextField: NSTextField, GFieldLook {
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 24) }
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
-    override func becomeFirstResponder() -> Bool { defer { needsDisplay = true }; return super.becomeFirstResponder() }
-    override func textDidEndEditing(_ notification: Notification) { super.textDidEndEditing(notification); needsDisplay = true }
+    override func becomeFirstResponder() -> Bool {
+        defer { needsDisplay = true; Tooltip.focus(self, true) }
+        return super.becomeFirstResponder()
+    }
+    override func textDidChange(_ notification: Notification) { super.textDidChange(notification); Tooltip.focus(self, false) }
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        needsDisplay = true
+        Tooltip.focus(self, false)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         drawLook()

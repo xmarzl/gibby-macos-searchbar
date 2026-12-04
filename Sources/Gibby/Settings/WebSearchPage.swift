@@ -64,12 +64,10 @@ final class WebSearchPage: FormPage, NSTableViewDataSource, NSTableViewDelegate,
         let edit = countAndButton(binder, count: {
             S("list.count", ["n": String(ConfigStore.shared.config.webSearches.filter { $0.isBookmark == bookmarks }.count)])
         }, button: S("edit"), symbol: "list.bullet") { [weak self] in self?.showList(title) }
-        let r = FormRow(label: title, control: edit,
-                        icon: SettingsStyle.badge(bookmarks ? "bookmark.fill" : "globe", bookmarks ? .systemYellow : .systemGreen, size: 22))
         // Globale Suche findet die Zeile auch über Keyword, Titel oder URL eines Eintrags.
-        add(r) { [weak self] q in
-            settingsMatches(title + " Keyword URL", q)
-                || ConfigStore.shared.config.webSearches.contains { $0.isBookmark == bookmarks && self?.matches($0, q) == true }
+        row(title, edit, icon: SettingsStyle.badge(bookmarks ? "bookmark.fill" : "globe", bookmarks ? .systemYellow : .systemGreen, size: 22),
+            hint: S(bookmarks ? "web.bookmarks.hint" : "web.searches.hint"), terms: "Keyword URL") { [weak self] q in
+            ConfigStore.shared.config.webSearches.contains { $0.isBookmark == bookmarks && self?.matches($0, q) == true }
         }
 
         if bookmarks {

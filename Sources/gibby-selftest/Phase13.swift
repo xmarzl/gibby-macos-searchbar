@@ -82,9 +82,10 @@ import os
         return u.list.last ?? []
     }
 
-    // Ohne Recht: keine Abfrage, keine Treffer, keine Fehlerzeile
+    // Ohne Recht: keine Abfrage, keine Treffer, genau eine Statuszeile (P38)
     let denied = run("mail rechnung")
-    check(denied.isEmpty && calls.withLock { $0 }.isEmpty, "ohne Festplattenvollzugriff: keine Abfrage, keine Zeilen")
+    check(denied.map(\.item.id) == ["mail:denied"] && calls.withLock { $0 }.isEmpty,
+          "ohne Festplattenvollzugriff: keine Abfrage, nur die Statuszeile (\(denied.map(\.item.id)))")
 
     // Mit Recht: neueste zuerst, Betreff, Absender und Datum, Icon der Mail-App
     access.withLock { $0 = true }

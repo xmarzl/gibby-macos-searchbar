@@ -14,15 +14,15 @@ final class WorkflowsPage: FormPage {
         header(SettingsPane.workflows, S("wf.subtitle"))
         section(S("wf.title"))
         row(S("wf.enabled"), binder.toggle({ $0.isEnabled(feature: "workflows") }, { $0.setEnabled(feature: "workflows", $1) }),
-            icon: badge("bolt.fill", .systemPurple), terms: "Workflows Skripte Scripts")
+            icon: badge("bolt.fill", .systemPurple), hint: S("wf.enabled.hint"), terms: "Workflows Skripte Scripts")
         let list = countAndButton(binder, count: { [weak self] in S("wf.count", ["n": String(self?.store?.items.count ?? 0)]) },
                                   button: S("edit"), symbol: "pencil") { [weak self] in self?.showEditor() }
-        row(S("wf.list"), list, icon: badge("list.bullet.rectangle.fill", .systemPurple),
-            terms: "Workflows Skript zsh AppleScript Python JavaScript Import Export", tooltip: false)
+        row(S("wf.list"), list, icon: badge("list.bullet.rectangle.fill", .systemPurple), hint: S("wf.list.hint"),
+            terms: "Workflows Skript zsh AppleScript Python JavaScript Import Export")
 
         section(S("ua.title"))
         row(S("ua.enabled"), binder.toggle({ $0.isEnabled(feature: "actions") }, { $0.setEnabled(feature: "actions", $1) }),
-            icon: badge("filemenu.and.cursorarrow", .systemPink), terms: "Universal Actions Aktionen")
+            icon: badge("filemenu.and.cursorarrow", .systemPink), hint: S("ua.enabled.hint"), terms: "Universal Actions Aktionen")
         let keys = NSStackView(views: [Chip("⌘→", keycap: true), Chip("→", keycap: true)])
         keys.spacing = 6
         row(S("ua.shortcut"), keys, icon: badge("command", .systemGray), terms: "Shortcut Tastenkürzel Cmd")
@@ -113,15 +113,15 @@ final class WorkflowsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
         form.alignment = .leading
         form.spacing = 0
         let entries: [FormRow] = [
-            FormRow(label: S("wf.active"), control: nil, toggle: active),
-            FormRow(label: S("wf.name"), control: name),
-            FormRow(label: S("wf.kw"), control: keyword),
-            FormRow(label: S("wf.argument"), control: Self.aligned(argument)),
-            FormRow(label: S("wf.language"), control: Self.aligned(language)),
-            FormRow(label: S("wf.output"), control: Self.aligned(output)),
-            FormRow(label: S("wf.itemOutput"), control: Self.aligned(itemOutput)),
-            FormRow(label: S("wf.live"), control: nil, toggle: live),
-            FormRow(label: S("wf.timeout"), control: timeout),
+            FormRow(label: S("wf.active"), control: nil, hint: S("wf.active.hint"), toggle: active),
+            FormRow(label: S("wf.name"), control: name, hint: S("name.hint")),
+            FormRow(label: S("wf.kw"), control: keyword, hint: S("wf.kw.hint")),
+            FormRow(label: S("wf.argument"), control: Self.aligned(argument), hint: S("wf.argument.hint")),
+            FormRow(label: S("wf.language"), control: Self.aligned(language), hint: S("wf.language.hint")),
+            FormRow(label: S("wf.output"), control: Self.aligned(output), hint: S("wf.output.hint")),
+            FormRow(label: S("wf.itemOutput"), control: Self.aligned(itemOutput), hint: S("wf.itemOutput.hint")),
+            FormRow(label: S("wf.live"), control: nil, hint: S("wf.live.hint"), toggle: live),
+            FormRow(label: S("wf.timeout"), control: timeout, hint: S("wf.timeout.hint")),
         ]
         listRows = [entries[6], entries[7]]
         for r in entries {

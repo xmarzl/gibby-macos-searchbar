@@ -45,11 +45,9 @@ final class TerminalPage: FormPage, NSTableViewDataSource, NSTableViewDelegate, 
             terms: "Keyword ssh")
         let edit = countAndButton(binder, count: { S("list.count", ["n": String(ConfigStore.shared.config.sshHosts.count)]) },
                                   button: S("edit"), symbol: "list.bullet") { [weak self] in self?.showList() }
-        let r = FormRow(label: S("ssh.title"), control: edit, icon: SettingsStyle.badge("network", .systemTeal, size: 22))
-        let terms = S("ssh.title") + " SSH Host " + S("ssh.note")
-        add(r) { q in
-            settingsMatches(terms, q)
-                || ConfigStore.shared.config.sshHosts.contains { settingsMatches("\($0.name) \($0.host) \($0.user ?? "")", q) }
+        row(S("ssh.title"), edit, icon: SettingsStyle.badge("network", .systemTeal, size: 22), hint: S("ssh.list.hint"),
+            terms: "SSH Host " + S("ssh.note")) { q in
+            ConfigStore.shared.config.sshHosts.contains { settingsMatches("\($0.name) \($0.host) \($0.user ?? "")", q) }
         }
 
         examples([

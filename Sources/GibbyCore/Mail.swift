@@ -48,6 +48,51 @@ public struct MailMessage: Sendable, Hashable {
     }
 }
 
+/// Ergebnis einer Mail-Abfrage.
+public enum MailLookup: Sendable, Equatable {
+    case found([MailMessage])
+    /// Keine passt, Spotlight kennt aber `indexed` Mails (nil: Zählung nicht rechtzeitig fertig).
+    case noMatch(indexed: Int?)
+    /// Spotlight liefert keine einzige Mail (Postfächer nicht indexiert, Spotlight für Mail aus oder nicht erreichbar).
+    case notIndexed
+    /// Zeitlimit: nicht gemerkt, gleiche Eingabe fragt erneut.
+    case timedOut
+
+    /// Kurzform der Tests und der alten Schnittstelle: Treffer, nil = Zeitlimit.
+    public init(_ hits: [MailMessage]?) { self = hits.map { .found($0) } ?? .timedOut }
+
+    /// Treffer, nil = Zeitlimit (`notIndexed`: leer).
+    public var hits: [MailMessage]? {
+        switch self {
+        case .found(let h): h
+        case .notIndexed, .noMatch: []
+        case .timedOut: nil
+        }
+    }
+
+    /// Nur ein echtes Ergebnis wird gemerkt; Zeitlimit und leerer Index nicht (das Recht oder der Index ändern sich).
+    public var cacheable: Bool {
+        switch self {
+        case .found, .noMatch: true
+        case .notIndexed, .timedOut: false
+        }
+    }
+}
+
+/// Was der Launcher nach `mail <text>` zeigt. nil (noch nicht geprüft): nichts.
+public enum MailStatus: Sendable, Equatable {
+    case searching
+    /// Kein Festplattenvollzugriff für den laufenden Prozess.
+    case denied
+    case done(MailLookup)
+}
+
+/// Diagnose der Einstellungsseite: Mails im Spotlight-Index.
+public enum MailIndexState: Sendable, Equatable {
+    case denied, timedOut
+    case count(Int)
+}
+
 /// Mail-Suche über den Spotlight-Index (Inhaltstyp `com.apple.mail.emlx`). Kein Lesen von ~/Library/Mail.
 /// Ohne Festplattenvollzugriff liefert Spotlight keine Mails; die Engine fragt dann gar nicht erst.
 public enum MailSearch {
@@ -67,10 +112,13 @@ public enum MailSearch {
 
     /// Spotlight-Abfrage zur Eingabe: jedes Wort (UND) muss in Betreff, Absender-Name, Absender-Adresse oder Inhalt
     /// vorkommen, ohne Groß/Klein und Akzente. Betreff, Name, Inhalt per Wortanfang, Adresse als Teilstring
-    /// (`anna@` soll passen). nil ohne Wörter.
+    /// (`anna@` soll passen). Ein Wort `*` passt auf jede Mail (`mail *`: neueste Mails, Probe ob Spotlight Mails liefert).
+    /// nil ohne Wörter.
     public static func query(_ text: String) -> String? {
-        let words = text.split(whereSeparator: \.isWhitespace).map { FileSearch.escape(String($0)) }
-        guard !words.isEmpty else { return nil }
+        let raw = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !raw.isEmpty else { return nil }
+        let words = raw.filter { $0 != "*" }.map(FileSearch.escape)
+        guard !words.isEmpty else { return allQuery }
         let terms = words.map { w in
             "(\(subjectKey) == \"\(w)*\"cdw || \(authorsKey) == \"\(w)*\"cdw || \(addressesKey) == \"*\(w)*\"cd"
                 + " || \(contentKey) == \"\(w)*\"cdw)"
@@ -90,22 +138,36 @@ public enum MailSearch {
                            date: (a[receivedKey] as? Date) ?? (a[createdKey] as? Date), messageID: MailMessage.bare(text(messageIDKey)))
     }
 
-    /// Neueste `limit` (Spotlight sortiert nach Empfangsdatum). Asynchrone MDQuery, der aufrufende (Hintergrund-)Thread treibt seinen Runloop,
-    /// bis Spotlight fertig ist, die Zeit abläuft oder `isCancelled` greift. Fehler oder Abbruch: leere Liste.
-    /// Zeitlimit: nil (unvollständig, die Engine merkt es sich nicht).
-    public static func search(_ text: String, limit: Int = limit, isCancelled: () -> Bool = { false }) -> [MailMessage]? {
-        guard limit > 0, let q = query(text),
-              let query = MDQueryCreate(kCFAllocatorDefault, q as CFString, nil, [receivedKey] as CFArray) else { return [] }
-        MDQuerySetSortOptionFlagsForAttribute(query, receivedKey as CFString, UInt32(kMDQueryReverseSortOrderFlag.rawValue))
-        guard MDQueryExecute(query, 0) else { return [] }
+    /// Abfrage nach allen Mails ohne Suchtext (nur zum Zählen, liest keine Attribute).
+    static let allQuery = "kMDItemContentType == \"\(contentType)\""
+    /// Zeitlimit der Zählung für die Einstellungen (große Postfächer brauchen länger als die Suche).
+    public static let countTimeout: TimeInterval = 10
+
+    /// Asynchrone MDQuery: der aufrufende (Hintergrund-)Thread treibt seinen Runloop, bis Spotlight fertig ist,
+    /// die Zeit abläuft oder `isCancelled` greift. `max` > 0 begrenzt die Treffer. nil: Abfrage nicht gestartet.
+    static func gather(_ q: String, sortBy: String? = nil, max: Int = 0, timeout: TimeInterval,
+                       isCancelled: () -> Bool) -> (query: MDQuery, complete: Bool)? {
+        guard let query = MDQueryCreate(kCFAllocatorDefault, q as CFString, nil, sortBy.map { [$0] as CFArray }) else { return nil }
+        if let sortBy { MDQuerySetSortOptionFlagsForAttribute(query, sortBy as CFString, UInt32(kMDQueryReverseSortOrderFlag.rawValue)) }
+        if max > 0 { MDQuerySetMaxCount(query, max) }
+        guard MDQueryExecute(query, 0) else { return nil }
         let start = Date()
         while !MDQueryIsGatheringComplete(query), !isCancelled(), Date().timeIntervalSince(start) < timeout {
             CFRunLoopRunInMode(.defaultMode, 0.005, false)
         }
         let complete = MDQueryIsGatheringComplete(query)
         MDQueryStop(query)
-        if isCancelled() { return [] }
-        guard complete else { return nil }
+        return (query, complete)
+    }
+
+    /// Neueste `limit` (Spotlight sortiert nach Empfangsdatum). Abbruch: `found([])`. Zeitlimit: `timedOut`
+    /// (die Engine merkt es sich nicht). Kein Treffer: zählt alle Mails im Index (ohne Inhalte), 0 = `notIndexed`,
+    /// sonst `noMatch` mit der Zahl.
+    public static func lookup(_ text: String, limit: Int = limit, isCancelled: () -> Bool = { false }) -> MailLookup {
+        guard limit > 0, let q = query(text) else { return .found([]) }
+        guard let (query, complete) = gather(q, sortBy: receivedKey, timeout: timeout, isCancelled: isCancelled) else { return .notIndexed }
+        if isCancelled() { return .found([]) }
+        guard complete else { return .timedOut }
         let keys = [subjectKey, displayNameKey, authorsKey, addressesKey, receivedKey, createdKey, messageIDKey] as CFArray
         var out: [MailMessage] = []
         for i in 0..<MDQueryGetResultCount(query) where out.count < limit {
@@ -115,7 +177,34 @@ public enum MailSearch {
             let attrs = (MDItemCopyAttributes(md, keys) as? [String: Any]) ?? [:]
             out.append(message(path: path, attributes: attrs))
         }
-        return out
+        guard out.isEmpty else { return .found(out) }
+        let indexed = indexedCount(timeout: timeout, isCancelled: isCancelled)
+        return indexed == 0 ? .notIndexed : .noMatch(indexed: indexed)
+    }
+
+    /// Anzahl der Mails im Spotlight-Index, nur gezählt (keine Attribute, keine Inhalte). `max` > 0: höchstens so viele.
+    /// nil: Zeitlimit, Abbruch oder Spotlight nicht erreichbar.
+    public static func indexedCount(max: Int = 0, timeout: TimeInterval = countTimeout,
+                                    isCancelled: () -> Bool = { false }) -> Int? {
+        guard let (query, complete) = gather(allQuery, max: max, timeout: timeout, isCancelled: isCancelled),
+              complete, !isCancelled() else { return nil }
+        return MDQueryGetResultCount(query)
+    }
+
+    /// Diagnose für die Einstellungen: ohne Recht keine Zählung. Läuft im Hintergrund.
+    public static func indexState(authorized: Bool) -> MailIndexState {
+        guard authorized else { return .denied }
+        return indexedCount().map { .count($0) } ?? .timedOut
+    }
+
+    /// Text der Diagnosezeile (Sprache der App).
+    public static func diagnosis(_ state: MailIndexState) -> String {
+        switch state {
+        case .denied: L10n.t("mail.diag.denied")
+        case .timedOut: L10n.t("mail.diag.timeout")
+        case .count(0): L10n.t("mail.diag.none")
+        case .count(let n): L10n.t("mail.diag.count", ["count": n.formatted(.number.locale(Locale(identifier: L10n.language)))])
+        }
     }
 
     /// Neueste zuerst; ohne Datum ans Ende.

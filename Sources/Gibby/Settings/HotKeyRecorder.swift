@@ -46,7 +46,7 @@ final class HotKeyRecorder: NSButton {
 
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
-    override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; Tooltip.focus(self, true); return super.becomeFirstResponder() }
 
     private var hovering = false {
         didSet { needsDisplay = true }
@@ -85,6 +85,7 @@ final class HotKeyRecorder: NSButton {
     }
 
     override func resignFirstResponder() -> Bool {
+        Tooltip.focus(self, false)
         isRecording = false
         needsDisplay = true
         return super.resignFirstResponder()

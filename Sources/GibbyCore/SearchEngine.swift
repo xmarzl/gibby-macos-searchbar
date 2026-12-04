@@ -100,8 +100,13 @@ public final class SearchEngine: @unchecked Sendable {
     /// Mails (Funktion „mail“): Recht prüfen (Festplattenvollzugriff, setzt die App) und Spotlight-Suche, für Tests austauschbar.
     /// Beides läuft nur auf `mailQueue`, nie auf dem Hauptthread. Ohne Recht: keine Abfrage, keine Treffer.
     public var mailAccess: @Sendable () -> Bool = { false }
-    /// nil = Zeitlimit, das Ergebnis wird nicht gemerkt (gleiche Eingabe fragt erneut).
-    public var mailSearch: @Sendable (String, () -> Bool) -> [MailMessage]? = { MailSearch.search($0, isCancelled: $1) }
+    /// Ergebnis mit Grund (Treffer, kein Index, Zeitlimit). Zeitlimit und leerer Index werden nicht gemerkt.
+    public var mailLookup: @Sendable (String, () -> Bool) -> MailLookup = { MailSearch.lookup($0, isCancelled: $1) }
+    /// Kurzform von `mailLookup` (Tests): Treffer, leer = nichts gefunden, nil = Zeitlimit.
+    public var mailSearch: @Sendable (String, () -> Bool) -> [MailMessage]? {
+        get { { [lookup = mailLookup] in lookup($0, $1).hits } }
+        set { mailLookup = { MailLookup(newValue($0, $1)) } }
+    }
     /// Letzte Treffer nur im Speicher, nie auf Platte; `latest` = neuester Lauf.
     private let mailState = OSAllocatedUnfairLock(initialState: MailState())
     private let mailQueue = DispatchQueue(label: "gibby.mail", qos: .userInitiated)
@@ -109,9 +114,7 @@ public final class SearchEngine: @unchecked Sendable {
 
     /// `authorized`: zuletzt im Hintergrund geprüftes Recht, nil = noch nicht geprüft.
     struct MailState: Sendable {
-        var hits: (query: String, items: [MailMessage])?
-        /// false: `hits` stammt aus einer abgelaufenen Abfrage, nur zum Anzeigen.
-        var complete = true
+        var result: (query: String, lookup: MailLookup)?
         var authorized: Bool?
         var latest: SearchToken?
     }
@@ -478,7 +481,7 @@ public final class SearchEngine: @unchecked Sendable {
     /// bricht ab (auch eine laufende Abfrage). Gleiche Eingabe wie der letzte fertige Lauf: kein neuer Lauf.
     private func mailRun(_ rest: String, route: SearchRoute, token: SearchToken, limit: Int,
                          onUpdate: @escaping @Sendable ([SearchResult]) -> Void) {
-        guard !rest.isEmpty, mailState.withLock({ $0.hits?.query != rest || !$0.complete }) else { return }
+        guard !rest.isEmpty, mailState.withLock({ $0.result?.query != rest || $0.result?.lookup.cacheable != true }) else { return }
         mailState.withLock { s in
             s.latest?.cancel()
             s.latest = token
@@ -488,15 +491,12 @@ public final class SearchEngine: @unchecked Sendable {
             let authorized = self.mailAccess()
             self.mailState.withLock { s in
                 s.authorized = authorized
-                if !authorized { s.hits = nil }
+                if !authorized { s.result = nil }
             }
             if authorized {
-                let found = self.mailSearch(rest, { token.isCancelled })
+                let found = self.mailLookup(rest, { token.isCancelled })
                 guard !token.isCancelled else { return }
-                self.mailState.withLock { s in
-                    s.hits = (rest, found ?? [])
-                    s.complete = found != nil
-                }
+                self.mailState.withLock { $0.result = (rest, found) }
             }
             guard !token.isCancelled else { return }
             let cfg = self.current
@@ -523,9 +523,17 @@ public final class SearchEngine: @unchecked Sendable {
         }
     }
 
+    /// Zeile(n) zur Eingabe: ungeprüft nichts, ohne Recht die Zeile „braucht Festplattenvollzugriff“,
+    /// mit Recht das Ergebnis zur Eingabe (sonst „Suche …“).
+    public static func mailStatus(_ rest: String, authorized: Bool?, result: (query: String, lookup: MailLookup)?) -> MailStatus? {
+        guard let authorized else { return nil }
+        guard authorized else { return .denied }
+        return result.flatMap { $0.query == rest ? .done($0.lookup) : nil } ?? .searching
+    }
+
     /// Mail-Treffer zur Eingabe aus dem letzten Lauf (für Tests).
     public func mailHits(_ rest: String) -> [MailMessage]? {
-        mailState.withLock { $0.hits.flatMap { $0.query == rest ? $0.items : nil } }
+        mailState.withLock { $0.result.flatMap { $0.query == rest ? $0.lookup.hits : nil } }
     }
 
     // MARK: Passwörter
@@ -763,11 +771,9 @@ public final class SearchEngine: @unchecked Sendable {
         case .workflow(let w, let rest): return Router.workflow(w, rest, list: lists.withLock { $0.list })
         case .contacts(let rest): return Router.contacts(rest, contacts, standard: false, limit: limit)
         case .mail(let rest):
-            let s = mailState.withLock { (hits: $0.hits, authorized: $0.authorized) }
-            let authorized = s.authorized == true
-            return Router.mail(rest, keyword: cfg.mail.keyword,
-                               hits: authorized ? s.hits.flatMap { $0.query == rest ? $0.items : nil } : nil,
-                               searching: authorized, limit: limit)
+            let s = mailState.withLock { (result: $0.result, authorized: $0.authorized) }
+            return Router.mail(rest, keyword: cfg.mail.keyword, status: Self.mailStatus(rest, authorized: s.authorized, result: s.result),
+                               limit: limit)
         case .music(let rest):
             let s = musicState.withLock { $0 }
             let running = music?.isRunning ?? false

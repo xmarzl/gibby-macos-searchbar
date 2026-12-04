@@ -64,15 +64,15 @@ final class OverviewPage: FormPage {
         return row
     }
 
-    /// Tooltip eines Keyword-Chips: was genau dieses Keyword tut.
+    /// Tooltip eines Keyword-Chips: was genau dieses Keyword tut (Hinweis der Einstellung, bei Listen der Eintrag).
     static func chipHint(_ f: FeatureInfo, _ keyword: String) -> String {
         let c = ConfigStore.shared.config
         switch f.id {
-        case "calculator": return S("calc.advanced")
-        case "open": return keyword == "'" ? S("files.space") : S("chip.open")
-        case "find": return S("files.find")
-        case "in": return S("files.content")
-        case "tags": return S("files.tags")
+        case "calculator": return S("calc.advanced.hint")
+        case "open": return keyword == "'" ? S("files.space.hint") : S("files.open.hint")
+        case "find": return S("files.find.hint")
+        case "in": return S("files.content.hint")
+        case "tags": return S("files.tags.hint")
         case "websearch", "bookmarks":
             return c.webSearches.first { $0.enabled && $0.keyword == keyword && $0.isBookmark == (f.id == "bookmarks") }?
                 .title ?? f.title
@@ -80,9 +80,19 @@ final class OverviewPage: FormPage {
             return SystemCommand.allCases.first { c.system[$0]?.keyword == keyword }
                 .map { L10n.t("system." + $0.rawValue) } ?? f.title
         case "snippets":
-            return c.snippets.items.first { $0.keyword == keyword }?.name ?? f.title
+            return c.snippets.items.first { $0.keyword == keyword }?.name ?? S("snip.keyword.hint")
         case "workflows":
             return workflows.first { $0.enabled && $0.keyword == keyword }?.name ?? f.title
+        case "clipboard": return S("clip.keyword.hint")
+        case "terminal": return S("ssh.keyword.hint")
+        case "passwords": return S("pass.keyword.hint")
+        case "mail": return S("mail.keyword.hint")
+        case "dictionary": return S("dict.keyword.hint")
+        case "contacts": return S("contacts.keyword.hint")
+        case "music": return S("music.keyword.hint")
+        case "actions": return S("ua.ex.open")
+        case "largetype": return S("ua.ex.large")
+        case "history": return S("learn.history.hint")
         default: return f.title
         }
     }

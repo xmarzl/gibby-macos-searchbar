@@ -240,8 +240,8 @@ final class AdvancedPage: FormPage {
         row(S("learn.size"), binder.number(0...1000, { $0.learning.maxSizeMB }, { $0.learning.maxSizeMB = $1 }),
             icon: SettingsStyle.badge("internaldrive.fill", .systemPink, size: 22), hint: S("learn.size.hint"), terms: "maxSizeMB")
         row(S("learn.suggest"), binder.number(1...20, { $0.learning.suggestionCount }, { $0.learning.suggestionCount = $1 }),
-            icon: SettingsStyle.badge("sparkles", .systemPink, size: 22), terms: "suggestWhenEmpty suggestionCount",
-            toggle: binder.toggle(\.learning.suggestWhenEmpty), tooltip: false)
+            icon: SettingsStyle.badge("sparkles", .systemPink, size: 22), hint: S("learn.suggest.hint"),
+            terms: "suggestWhenEmpty suggestionCount", toggle: binder.toggle(\.learning.suggestWhenEmpty))
         let clearHistory = ConfirmControl(binder, button: S("learn.history.clear"), symbol: "trash",
                                           ask: S("learn.history.ask"), confirm: S("learn.history.confirm"),
                                           done: S("learn.history.done")) {
@@ -249,7 +249,7 @@ final class AdvancedPage: FormPage {
         }
         row(S("learn.history"), clearHistory, icon: SettingsStyle.badge("clock.arrow.circlepath", .systemPink, size: 22),
             hint: S("learn.history.hint"), terms: "searchHistory Suchverlauf history Verlauf",
-            toggle: binder.toggle(\.learning.searchHistory), tooltip: false)
+            toggle: binder.toggle(\.learning.searchHistory))
         // Tabelle nicht inline (wächst): Anzahl und „Anzeigen“ öffnet ein Sheet mit Filter und Tabelle.
         let count = SettingsStyle.label("", color: GStyle.secondary)
         binder.bind { [weak count] in
@@ -263,7 +263,7 @@ final class AdvancedPage: FormPage {
         let line = NSStackView(views: [count, show])
         line.spacing = 12
         row(S("advanced.reset"), line, icon: SettingsStyle.badge("list.bullet.rectangle.fill", .systemPink, size: 22),
-            hint: S("learn.hint"), terms: "knowledge Frecency Tabelle table", tooltip: false)
+            hint: S("learn.show.hint"), terms: "knowledge Frecency Tabelle table " + S("learn.hint"))
         let reset = ConfirmControl(binder, button: S("advanced.reset.button"), symbol: "arrow.counterclockwise",
                                    ask: S("advanced.reset.ask"), confirm: S("advanced.reset.confirm"),
                                    done: S("advanced.reset.done")) { [weak self] in
@@ -273,8 +273,8 @@ final class AdvancedPage: FormPage {
             DispatchQueue.main.async { self?.binder.refresh() }
         }
         row(S("learn.forgetAll"), reset,
-            icon: SettingsStyle.badge("trash.fill", .systemRed, size: 22), hint: S("advanced.reset.hint"),
-            terms: "knowledge Frecency reset", tooltip: false)
+            icon: SettingsStyle.badge("trash.fill", .systemRed, size: 22), hint: S("learn.forgetAll.hint"),
+            terms: "knowledge Frecency reset " + S("advanced.reset.hint"))
     }
 
 }
@@ -594,7 +594,7 @@ final class InfoPage: FormPage {
         binder.bind { [weak check] in check?.isEnabled = Updater.shared.status != .checking }
         row(S("info.status"), NSStackView(views: [status, check]),
             icon: SettingsStyle.badge("arrow.down.circle.fill", .systemBlue, size: 22), hint: S("info.status.hint"),
-            terms: "Update", tooltip: false)
+            terms: "Update")
 
         section(S("info.about"))
         row(S("info.source"), binder.button("GitHub", symbol: "arrow.up.right") { NSWorkspace.shared.open(Self.repository) },
@@ -604,13 +604,13 @@ final class InfoPage: FormPage {
         // Alle Rechte, auch die optionaler Funktionen. Anzeigen fragt nie nach; nur „Erlauben“ löst etwas aus.
         section(S("info.permissions"))
         for p in Permission.allCases {
-            row(p.name, permission(p), icon: SettingsStyle.badge(p.symbol, p.color, size: 22),
-                terms: "Berechtigungen Permissions", tooltip: false)
+            row(p.name, permission(p), icon: SettingsStyle.badge(p.symbol, p.color, size: 22), hint: p.purpose,
+                terms: "Berechtigungen Permissions")
         }
         row(S("info.setup"), GButton(S("general.setup.open")) {
                 NotificationCenter.default.post(name: SetupAssistant.openRequest, object: nil)
             },
-            icon: SettingsStyle.badge("checkmark.shield.fill", .systemTeal, size: 22),
+            icon: SettingsStyle.badge("checkmark.shield.fill", .systemTeal, size: 22), hint: S("info.setup.hint"),
             terms: "Setup Berechtigungen Permissions Assistent Assistant")
 
         NotificationCenter.default.removeObserver(self, name: Updater.statusDidChange, object: nil)

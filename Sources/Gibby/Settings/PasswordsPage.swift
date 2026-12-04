@@ -15,9 +15,9 @@ final class PasswordsPage: FormPage {
         row(S("pass.enabled"), binder.toggle(\.passwords.enabled), icon: badge("key.fill", .systemYellow),
             hint: S("pass.enabled.hint"), terms: "1Password Bitwarden Vaultwarden op bw Passwort Password")
         row(S("pass.keyword"), binder.text(width: 110, mono: true, \.passwords.keyword),
-            icon: badge("character.cursor.ibeam", .systemGray), terms: "Keyword " + kw)
+            icon: badge("character.cursor.ibeam", .systemGray), hint: S("pass.keyword.hint"), terms: "Keyword " + kw)
         row(S("pass.clear"), binder.number(5...600, { $0.passwords.clearSeconds }, { $0.passwords.clearSeconds = $1 }),
-            icon: badge("doc.on.clipboard", .systemBrown), terms: "Zwischenablage Clipboard Sekunden Seconds")
+            icon: badge("doc.on.clipboard", .systemBrown), hint: S("pass.clear.hint"), terms: "Zwischenablage Clipboard Sekunden Seconds")
         for p in PasswordProviderID.allCases { provider(p) }
 
         examples([
@@ -43,18 +43,20 @@ final class PasswordsPage: FormPage {
         let icon = SettingsStyle.appIcon(p.bundleID).map { img -> NSImage in img.size = NSSize(width: 22, height: 22); return img }
             ?? badge("key.fill", .systemGray)
         row(S("pass.provider.enabled", ["name": p.title]),
-            binder.toggle({ $0.passwords[p].enabled }, { $0.passwords[p].enabled = $1 }), icon: icon, terms: p.command)
+            binder.toggle({ $0.passwords[p].enabled }, { $0.passwords[p].enabled = $1 }), icon: icon,
+            hint: S("pass.provider.enabled.hint", ["name": p.title]), terms: p.command)
         row(S("pass.path"), path(p), icon: badge("terminal.fill", .systemGray), terms: p.command + " CLI", tooltip: false)
         row(S("pass.customPath"), binder.text(width: 260, mono: true, { $0.passwords[p].path }, { $0.passwords[p].path = $1 }),
-            icon: badge("folder.fill", .systemGray), terms: "Pfad Path " + p.command)
-        row(S("pass.status"), status(p), icon: badge("checkmark.shield.fill", .systemGray), terms: "Status", tooltip: false)
+            icon: badge("folder.fill", .systemGray), hint: S("pass.customPath.hint"), terms: "Pfad Path " + p.command)
+        row(S("pass.status"), status(p), icon: badge("checkmark.shield.fill", .systemGray), hint: S("pass.status.hint"),
+            terms: "Status")
         if p == .bitwarden {
             row(S("pass.lockMinutes"), binder.number(1...240, { $0.passwords.lockMinutes }, { $0.passwords.lockMinutes = $1 }),
-                icon: badge("timer", .systemGray), terms: "Sperre Lock Minuten Minutes")
+                icon: badge("timer", .systemGray), hint: S("pass.lockMinutes.hint"), terms: "Sperre Lock Minuten Minutes")
         }
         row(S("pass.lockNow"), binder.button(S("pass.lockNow.button"), symbol: "lock.fill") {
             SettingsWindowController.engine?.lockPasswords(provider: p)
-        }, icon: badge("lock.fill", .systemRed), terms: "Sperren Lock " + p.title)
+        }, icon: badge("lock.fill", .systemRed), hint: S("pass.lockNow.hint"), terms: "Sperren Lock " + p.title)
     }
 
     /// Gefundene CLI (eigener Pfad oder Standardort), sonst „Nicht installiert“ bzw. „Nicht gefunden“.
