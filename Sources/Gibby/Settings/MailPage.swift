@@ -34,7 +34,7 @@ final class MailPage: FormPage {
             if let url = URL(string: MailIndex.settingsURL) { NSWorkspace.shared.open(url) }
         }
         row(S("mail.spotlight"), settings, icon: badge("gearshape.fill", .systemGray),
-            hint: S("mail.spotlight.hint"), terms: "Spotlight Privatsphäre Privacy Suchergebnisse Search Results")
+            hint: S("mail.spotlight.hint"), terms: "Spotlight Privatsphäre Privacy Datenschutz der Suchfunktion Search Privacy Suchergebnisse Search Results")
 
         examples([
             (kw + " " + S("mail.ex.search.q"), S("mail.ex.search")),

@@ -277,9 +277,11 @@ public enum MailIndex {
     /// Zeitlimit für `mdimport` (große Postfächer).
     public static let reindexTimeout: TimeInterval = 15 * 60
 
-    /// Systemeinstellungen > Spotlight (Suchergebnisse und Privatsphäre auf derselben Seite). Kennung laut
-    /// `legacyBundleIdentifier` der Erweiterung `com.apple.Spotlight-Settings.extension`; gilt auch für ältere Systeme.
-    public static let settingsURL = "x-apple.systempreferences:com.apple.preference.spotlight"
+    /// Systemeinstellungen > Spotlight („Suchergebnisse“ und Knopf „Datenschutz der Suchfunktion …“ auf derselben Seite).
+    /// Kennung = `CFBundleIdentifier` von /System/Library/ExtensionKit/Extensions/SpotlightPreferenceExtension.appex.
+    /// Nicht die alte `com.apple.preference.spotlight`: die führen ab macOS 27 die Siri- und die Spotlight-Erweiterung
+    /// beide als `legacyBundleIdentifier`, das System öffnet damit Siri. Kein Anker: die Seite hat keine Unterseiten.
+    public static let settingsURL = "x-apple.systempreferences:com.apple.Spotlight-Settings.extension"
 
     /// Zählt `.emlx` unter `<home>/Library/Mail/V<n>` (höchstes n), nur Namen. Grenze `limit` Einträge oder `timeout`.
     public static func scan(home: String, limit: Int = scanLimit, timeout: TimeInterval = scanTimeout) -> MailFolder {
