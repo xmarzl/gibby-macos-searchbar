@@ -1,0 +1,157 @@
+# gibby – Doku-Index
+
+Eigener macOS-Launcher. Suchleiste per Hotkey steuert den Mac.
+
+## Anforderungen (02.12.2026)
+
+- Wichtigstes: Suche.
+- Hotkey `⌥Space` zeigt die Suchleiste mittig.
+- Integrierter Rechner.
+- Dateisuche per `find` und `open`.
+- Verzeichnisse per `open` öffnen.
+- App-Suche.
+- Appearance: modern und farblich anpassbar.
+- Skripte ausführen.
+- API-Anbindung mit Live-Treffern vor Enter.
+  - Beispiel: `leo <wort>` zeigt Übersetzung von leo.org.
+- Workflows aus einfachen, verkettbaren Bausteinen.
+- Universal Actions auf Auswahl oder Ergebnisse.
+- Clipboard History automatisch.
+- Snippets für schnelle Antworten.
+- Contacts durchsucht das Apple-Adressbuch.
+- Music steuert die Musik am Mac.
+- Mails durchsuchen, wenn die Berechtigung erteilt ist.
+- Passwort-Suche:
+  - 1Password
+  - Bitwarden
+  - Vaultwarden
+
+## Umgesetzt: Zwischenablage und Snippets (Stufe 6)
+
+- Verlauf der Zwischenablage, per Schalter einzuschalten.
+  - Text, Bilder, Dateien; je Typ abschaltbar.
+  - `clip` zeigt den Verlauf, `clip <text>` filtert.
+  - Eigener Hotkey `⌥⌘V`, änderbar und abschaltbar.
+  - Enter fügt in die vorige App ein, `⌘↩` kopiert nur, `⌘⌫` löscht.
+  - Aufbewahrung 30 Tage, höchstens 500 Einträge, beides einstellbar.
+  - Nie gespeichert: als verborgen oder flüchtig markierte Inhalte, Apps der Ausschlussliste.
+  - Ablage unter `~/Library/Application Support/gibby/clipboard/`, Ordner 0700, Dateien 0600.
+  - `history.json`, Bilder in `images/`, Texte über 4 KB in `texts/`; verwaiste Dateien werden beim Start entfernt.
+- Snippets in `config.json`.
+  - `snip` listet und filtert, das Keyword eines Snippets fügt es direkt ein.
+  - Platzhalter `{date}` `{time}` `{datetime}` `{clipboard}` `{cursor}`.
+  - Auto-Expansion beim Tippen in anderen Apps folgt später.
+
+## Umgesetzt: Workflows und Universal Actions (Stufe 8)
+
+- Workflow = Keyword -> Skript -> Ausgabe.
+  - Sprachen: zsh, AppleScript, Python 3, JavaScript (`osascript -l JavaScript`).
+  - Argument: keins, optional, Pflicht. Nur als argv und in `GIBBY_QUERY`, nie im Skripttext.
+  - Arbeitsordner = Workflow-Ordner, Zeitlimit beendet die ganze Prozessgruppe, stdout höchstens 1 MB.
+  - Ausgabe: Mitteilung, Zwischenablage, in vorige App einfügen, Ergebnisliste, nichts.
+  - Ergebnisliste: JSON-Zeilen oder JSON-Array mit `title`, `subtitle`, `arg`; Enter auf einen Eintrag schickt `arg` an das gewählte Ziel.
+  - „Skript filtert live“: Lauf bei jeder Eingabe, gedrosselt 150 ms, neuere Eingabe bricht ab.
+  - Fehler (stderr, Zeitlimit) in der Statuszeile. Mitteilung ohne Erlaubnis: Text in der Statuszeile.
+  - Ablage `~/Library/Application Support/gibby/workflows/<id>/` mit `workflow.json` und `script`, Ordner 0700, Dateien 0600.
+  - Beispiele `uuid`, `ip`, `lower`, standardmäßig aus.
+  - Import/Export `.gibbyworkflow` (ZIP, max. 1 MB), Import erst nach Ansicht und Klick „Importieren“.
+- Universal Actions: `⌘→` (oder `→` am Ende der Eingabe) auf einem Treffer, `←`/Esc zurück, Tippen filtert.
+  - Datei/Ordner/App: Öffnen, Öffnen mit …, Im Finder zeigen, Pfad kopieren, Quick Look, In den Papierkorb (mit Bestätigung).
+  - Text: Kopieren, Einfügen, Standardsuchmaschine, Groß-/Kleinbuchstaben kopieren, Als Snippet speichern.
+  - URL: Öffnen, Kopieren.
+  - Dazu alle aktiven Workflows mit Argument.
+- Einstellungen: eigene Seite „Workflows“ in der Seitenleiste (Reiter unter Funktionen hätten nicht mehr in voller Breite gepasst).
+
+## Umgesetzt: Kontakte und Musik (Stufe 9a)
+
+- Kontakte aus dem Adressbuch (`CNContactStore`), standardmäßig aus.
+  - Index im Speicher: Name, Firma, Spitzname, E-Mails, Telefonnummern, Postadressen.
+  - Laden im Hintergrund, neu bei `CNContactStoreDidChange`, beim Einschalten und nach der Freigabe.
+  - Standardsuche: Name, Firma, Spitzname (Umlaute gefaltet), Treffer unter Apps.
+  - `contact <text>` sucht auch in E-Mail und Telefon (führende Nullen egal: `0170` passt auf `+49 170 …`).
+  - Enter öffnet den Kontakt (`addressbook://<id>`).
+  - Universal Actions: In Kontakte öffnen, E-Mail (`mailto:`), Anrufen (`tel:`, Durchwahl als `;ext=`, „(0)“ entfällt), Nachricht (`sms:`, ohne Nummer `imessage:`), Adresse in Karten, E-Mail/Nummer kopieren.
+  - Recht „Kontakte“ als Zeile im Einrichtungsassistenten, nur bei eingeschalteter Funktion.
+- Musik über AppleScript an `com.apple.Music`, standardmäßig an.
+  - `music`: aktueller Titel (mit Cover), Wiedergabe/Pause, Nächster, Vorheriger, Lauter, Leiser, Aktuellen Titel lieben, Musik öffnen.
+  - `music <text>`: passende Befehle, dann Titel, Alben, Playlists aus der Mediathek (250 ms nach der letzten Eingabe); Enter spielt.
+  - Album spielt ab dem ersten Titel des Albums.
+  - Abfragen nur, wenn die Musik-App läuft und das Recht erteilt ist (Prüfung ohne Systemabfrage). Eingaben nur als argv (`osascript -e <Quelle> -- <Argumente>`).
+  - Ohne Recht: Zeile „Musik freigeben“; Enter fragt macOS (Musik läuft, noch nicht gefragt), sonst öffnet der Einrichtungsassistent.
+  - Fehler (Zeitlimit, osascript) als Zeile, nie gecacht; Enter versucht es erneut.
+  - Eigene, optionale Zeile „Musik“ im Einrichtungsassistenten (nur bei eingeschalteter Funktion, zählt nicht für Start und „Fertig“).
+  - Workflows mit dem Keyword `music` oder `contact` zeigen in der Liste „Belegt“.
+- Einstellungen: eigene Seiten „Kontakte“ und „Musik“ in der Seitenleiste.
+
+## Umgesetzt: Passwort-Manager (Stufe 9b)
+
+- Anbindung nur über die offiziellen CLIs, Freigabe macht der jeweilige Passwort-Manager.
+  - 1Password: `op` mit Desktop-App-Integration (Touch ID fragt 1Password).
+    - `op item list --format json --categories Login,Password`
+    - `op item get <id> --fields label=password --reveal`, `--fields label=username`, `--otp`
+    - Status über `op account list` (leer = Integration aus, Hinweis wo einschalten).
+  - Bitwarden und Vaultwarden: `bw`, Server und Login richtet der Nutzer in `bw` ein.
+    - `bw status`, `bw list items` (nur Logins, Passwörter aus dem JSON werden verworfen), `bw get password|username|totp <id>`.
+    - Entsperren: Zeile „Bitwarden entsperren“, Enter öffnet ein sicheres Feld in der Leiste.
+    - Übergabe per `bw unlock --raw --passwordfile /dev/stdin` über eine Pipe: nie als Datei, nie in argv oder Umgebung.
+    - Restrisiko: `BW_SESSION` steht in der Umgebung jedes `bw`-Aufrufs und ist für Prozesse desselben Benutzers lesbar, solange der Aufruf läuft. Kurze Auto-Sperre wählen.
+    - Sitzung (`BW_SESSION`) nur im Speicher; Sperre nach 5 min Leerlauf (einstellbar, alter Standard 15 min wird einmalig auf 5 umgestellt), bei Bildschirmsperre, beim Beenden, „Jetzt sperren“.
+  - Pfad: `/opt/homebrew/bin`, `/usr/local/bin` oder eigener Pfad.
+  - Aufrufe ohne Shell, IDs nur aus der eigenen Liste als argv, Zeitlimit 30 s (Prozessgruppe wird beendet).
+- `pass` (konfigurierbar), standardmäßig aus, nie im Standardmodus.
+  - Liste lädt beim Öffnen des Keywords asynchron („Lade …“), nur im Speicher, höchstens 10 min, beim Sperren verworfen.
+  - Suche über Titel, Benutzername, URL-Host; Anbieter-Icon je Treffer.
+  - Enter kopiert das Passwort, `⌘↩` den Benutzernamen; Hinweis „Passwort kopiert, wird in 30 s gelöscht“, Leiste schließt.
+  - Zwischenablage mit `org.nspasteboard.ConcealedType`, nach 30 s (einstellbar) geleert, nur wenn der Inhalt noch unserer ist.
+  - Universal Actions: Benutzername, Passwort, Einmalcode (nur mit TOTP; bei 1Password erst beim Abruf bekannt), Website öffnen.
+  - „Im Passwort-Manager öffnen“ fehlt: kein sicher bestimmbarer Link (1Password-Liste liefert keine Konto-ID, Bitwarden hat keinen).
+  - Nie automatisch einfügen, nie lernen, nie im eigenen Verlauf, nie in Logs.
+- Einstellungen: eigene Seite „Passwörter“ in der Seitenleiste, Kachel in der Übersicht.
+
+## Umgesetzt: Mails (Stufe 9c)
+
+- Apple Mail über Spotlight (`MDQuery`, `kMDItemContentType == "com.apple.mail.emlx"`), kein Lesen von `~/Library/Mail`, kein AppleScript.
+- `mail` (konfigurierbar), standardmäßig aus, nie im Standardmodus.
+  - Wörter UND-verknüpft, je Wort Betreff, Absender-Name, Inhalt (Wortanfang) oder Absender-Adresse (Teilstring), ohne Groß/Klein und Akzente.
+  - 200 ms nach der letzten Eingabe auf eigener Queue, neuere Eingabe bricht die laufende Abfrage ab; neueste zuerst, höchstens 20.
+  - Titel = Betreff, Untertitel = Absender und Datum, Icon der Mail-App.
+  - Enter öffnet `message://%3C<Message-ID>%3E` (ID prozentkodiert), ohne ID die emlx-Datei mit Mail; `⌘↩` zeigt die Datei im Finder.
+  - Universal Actions: Betreff kopieren, Absender kopieren.
+- Recht: Festplattenvollzugriff (Prüfung ohne Systemdialog). Ohne Recht keine Abfrage, keine Treffer, keine Fehlerzeile.
+- Treffer nur im Speicher, nie auf Platte oder in Logs, nie gelernt, nie in Leer-Vorschlägen.
+- Einstellungen: eigene Seite „Mails“ (An/Aus, Keyword, Zugriff), Kachel in der Übersicht.
+
+## Umgesetzt: Große Schrift, Wörterbuch, Suchverlauf (Stufe 13)
+
+- Große Schrift: `⌘L` auf einem Treffer, dazu Universal Action „Groß anzeigen“; Schalter auf der Seite Workflows.
+  - Text: Rechenergebnis wie angezeigt, Snippet, Verlaufstext, Definition, Kontakt mit Telefonnummern, sonst der Titel.
+  - Bildschirmfüllend auf abgedunkeltem Grund, Schrift passt sich an, Zeilenumbruch, höchstens 1500 Zeichen.
+  - Esc, Klick oder jede Taste schließt, danach ist die vorige App vorn. VoiceOver liest den Text vor.
+  - Nie für Passwort-Treffer.
+- Wörterbuch: `define <wort>` (Keyword konfigurierbar, standardmäßig an), eigene Seite „Wörterbuch“.
+  - `DCSCopyTextDefinition` (CoreServices) mit den lokalen macOS-Wörterbüchern, kein Netz.
+  - 150 ms nach der letzten Eingabe auf eigener Queue, neuere Eingabe verwirft; gleiche Eingabe aus dem Speicher.
+  - Titel = Wort, Untertitel = gekürzte Definition. Enter öffnet `dict://<wort>` (prozentkodiert).
+  - `⌘C` (ohne markierten Text im Feld) und Universal Actions kopieren die Definition, `⌘L` zeigt sie groß.
+- Suchverlauf: `↑` auf der ersten Zeile bzw. im leeren Feld blättert durch die zuletzt ausgeführten Eingaben, `↓` zurück.
+  - `history.json` im Datenordner (0600), höchstens 100, gleiche Eingabe direkt hintereinander nur einmal.
+  - Nie: Eingaben mit Passwort- oder Zwischenablage-Keyword, Passwort-Treffer, Bitwarden-Entsperrfeld,
+    Verlaufseinträge, Eingabe gleich dem Text der Zwischenablage.
+  - Erweitert > Lernen: Schalter „Suchverlauf“ (an) und „Verlauf löschen“. Lernen aus = kein Verlauf.
+  - Ohne Verlauf wirkt `↑` wie bisher.
+
+## Sicherheit
+
+- Signatur mit Hardened Runtime, Entitlements nur Apple Events und Kontakte (`Resources/gibby.entitlements`), Prüfung mit `scripts/check-signing.sh`.
+- SSH: gibby speichert keine SSH-Passwörter und gibt keine ein. Das Terminal startet `ssh [-p port] [user@]host` ohne weitere Optionen; Anmeldung per SSH-Key oder Eingabe im Terminal.
+  - Einmalig beim Start: Einträge des alten Schlüsselbund-Dienstes `gibby.ssh` werden gelöscht, ohne sie zu lesen.
+- Update nur mit gleicher Signatur wie die laufende App (Identifier und Zertifikat); ad-hoc signiert gibt es kein automatisches Update.
+- CLIs (`op`, `bw`): Datei und Ordner gehören root oder dem Benutzer und sind nicht für Gruppe oder alle beschreibbar; `op` zusätzlich mit Signatur der Team-ID von AgileBits.
+- Update: Zip-Einträge vorab geprüft (kein Symlink, kein `..`, kein absoluter Pfad), Entpacken in frischen 0700-Ordner, Signatur unmittelbar vor dem Ersetzen erneut geprüft.
+- Restrisiko Bitwarden: Solange der Tresor offen ist, ist die Sitzung für Prozesse des eigenen Kontos lesbar. Kurze Auto-Sperre wählen.
+- Datenordner 0700; `config.json`, `knowledge.json`, Such- und Zwischenablage-Verlauf 0600 (auch Altbestand beim Start).
+
+## Dateien
+
+- [architektur-suche.md](architektur-suche.md) – Suchkern in Schichten
+- [vorgehen.md](vorgehen.md) – Stack und Phasen
