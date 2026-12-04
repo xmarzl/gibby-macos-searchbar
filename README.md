@@ -11,7 +11,7 @@ Press <kbd>⌥</kbd> <kbd>Space</kbd>, type, hit <kbd>Return</kbd>.
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](#install)
 [![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)](Package.swift)
-[![Version 0.13.6](https://img.shields.io/badge/version-0.13.6-2ea44f)](releases/0.13.6)
+[![Version 0.14.0](https://img.shields.io/badge/version-0.14.0-2ea44f)](releases/0.14.0)
 [![License: PolyForm Noncommercial / Internal Use](https://img.shields.io/badge/license-PolyForm%20Noncommercial%20%2F%20Internal%20Use-blue)](LICENSE.md)
 
 [See it in action](#see-it-in-action) · [Features](#features) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Settings](#settings) · [Privacy](#privacy) · [Security](#security) · [Build](#build-from-source)
@@ -285,8 +285,8 @@ All system commands: `screensaver`, `trash`, `emptytrash`, `logout`, `sleep`, `s
 
 ### Download
 
-1. Get the latest zip from [`releases/0.13.6/`](releases/0.13.6): `gibby-0.13.6.zip` and `gibby-0.13.6.zip.sha256`.
-2. Optional: check it with `shasum -a 256 -c gibby-0.13.6.zip.sha256`.
+1. Get the latest zip from [`releases/0.14.0/`](releases/0.14.0): `gibby-0.14.0.zip` and `gibby-0.14.0.zip.sha256`.
+2. Optional: check it with `shasum -a 256 -c gibby-0.14.0.zip.sha256`.
 3. Unzip and move `gibby.app` to `~/Applications` (or any folder you can write to, so gibby can update itself).
 4. Open it. gibby is not notarized: if macOS refuses to open it, allow it under System Settings > Privacy & Security.
 

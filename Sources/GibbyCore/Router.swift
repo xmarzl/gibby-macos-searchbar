@@ -215,7 +215,7 @@ enum Router {
         }
         // Ohne Argument führt Enter direkt aus, optional: Enter führt aus, Tab vervollständigt; sonst vervollständigen
         for w in wf {
-            let item = w.argument == .required || w.output == .list ? complete(w.keyword, w.name, .symbol("bolt")) : workflowItem(w)
+            let item = w.needsQuery || w.output == .list ? complete(w.keyword, w.name, .symbol("bolt")) : workflowItem(w)
             out.append(KeywordTarget(keyword: w.keyword, item: item))
         }
         if cfg.isEnabled(feature: "system") {
@@ -359,7 +359,7 @@ enum Router {
     /// `<keyword> <rest>`: Ergebnisliste (aus `list`), sonst ein Treffer zum Ausführen.
     /// Pflicht-Argument fehlt: Treffer ohne Wirkung mit Hinweis. Liste noch nicht da: „lädt…“ bzw. Enter führt aus.
     static func workflow(_ w: Workflow, _ rest: String, list: WorkflowList?) -> [SearchResult] {
-        let needsArg = w.argument == .required && rest.isEmpty
+        let needsArg = w.needsQuery && rest.isEmpty
         if needsArg {
             let item = SearchItem(id: "workflow:" + w.id, kind: .workflow, title: w.name, subtitle: L10n.t("item.workflow.needsArg"),
                                   path: nil, argument: "", action: .autocomplete(w.keyword + " "), icon: .symbol("bolt"))

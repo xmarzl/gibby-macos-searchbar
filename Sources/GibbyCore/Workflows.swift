@@ -29,9 +29,22 @@ public enum WorkflowLanguage: String, Codable, Sendable, CaseIterable {
     }
 }
 
-/// Was mit der Ausgabe (stdout) passiert.
+/// Woher die Eingabe kommt: Text nach dem Keyword (Standard), Zwischenablage, markierter Text der vorigen App, keine.
+public enum WorkflowInput: String, Codable, Sendable, CaseIterable { case query, clipboard, selection, none }
+
+/// Markierter Text der vorigen App, gelesen beim Öffnen der Leiste (nur im Speicher).
+public enum SelectionRead: Sendable, Equatable { case text(String), empty, noAccess }
+
+/// Eingabe fehlt: Hinweis in der Leiste statt eines leeren Laufs.
+public enum WorkflowInputProblem: Error, Sendable, Equatable {
+    case emptyClipboard, noSelection, noAccess
+
+    public var message: String { L10n.t("item.workflow.input." + String(describing: self)) }
+}
+
+/// Was mit der Ausgabe (stdout) passiert. `replace`: wie `paste`, ersetzt dabei die Markierung der vorigen App.
 public enum WorkflowOutput: String, Codable, Sendable, CaseIterable {
-    case notification, clipboard, paste, list, none
+    case notification, clipboard, paste, replace, list, none
 
     /// Ziele für einen gewählten Eintrag der Ergebnisliste.
     public static let itemTargets: [WorkflowOutput] = [.notification, .clipboard, .paste]
@@ -43,6 +56,8 @@ public struct Workflow: Codable, Sendable, Hashable, Identifiable {
     public var name: String
     public var keyword: String
     public var argument: WorkflowArgument
+    /// Woher die Eingabe kommt (`argument` gilt nur bei `.query`).
+    public var input: WorkflowInput
     public var language: WorkflowLanguage
     public var output: WorkflowOutput
     /// Ziel eines gewählten Listeneintrags (nur bei `output == .list`), Wert ist dessen `arg`.
@@ -54,12 +69,15 @@ public struct Workflow: Codable, Sendable, Hashable, Identifiable {
     public var enabled: Bool
     /// Skripttext. Steht in der Datei `script`, nicht in `workflow.json`.
     public var script: String
+    /// Kennung der Vorlage, aus der der Workflow stammt (nur Hinweis, wird nicht angezeigt).
+    public var source: String?
 
     public static let timeoutRange = 1...300
 
     public init(id: String = UUID().uuidString, name: String, keyword: String, argument: WorkflowArgument = .none,
                 language: WorkflowLanguage = .zsh, output: WorkflowOutput = .notification, itemOutput: WorkflowOutput = .clipboard,
-                liveFilter: Bool = false, timeout: Int = 10, enabled: Bool = true, script: String = "") {
+                liveFilter: Bool = false, timeout: Int = 10, enabled: Bool = true, script: String = "",
+                input: WorkflowInput = .query, source: String? = nil) {
         self.id = id
         self.name = name
         self.keyword = keyword
@@ -71,10 +89,12 @@ public struct Workflow: Codable, Sendable, Hashable, Identifiable {
         self.timeout = timeout
         self.enabled = enabled
         self.script = script
+        self.input = input
+        self.source = source
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, keyword, argument, language, output, itemOutput, liveFilter, timeout, enabled
+        case id, name, keyword, argument, input, language, output, itemOutput, liveFilter, timeout, enabled, source
     }
 
     public init(from decoder: Decoder) throws {
@@ -91,7 +111,68 @@ public struct Workflow: Codable, Sendable, Hashable, Identifiable {
         timeout = min(Self.timeoutRange.upperBound, max(Self.timeoutRange.lowerBound, t))
         enabled = try c.value(.enabled, true)
         script = ""
+        input = (try? c.decodeIfPresent(WorkflowInput.self, forKey: .input)) ?? .query
+        source = (try? c.decodeIfPresent(String.self, forKey: .source)) ?? nil
+        // Live-Filter nur mit Eingabe in gibby (sonst liefe das Skript mit dem Suchtext statt der gewählten Eingabe)
+        if input != .query { liveFilter = false }
         if !WorkflowOutput.itemTargets.contains(itemOutput) { itemOutput = .clipboard }
+    }
+
+    /// Braucht Text nach dem Keyword (Pflicht-Argument bei Eingabe in gibby).
+    public var needsQuery: Bool { input == .query && argument == .required }
+
+    /// Im Snippet-Platzhalter wählbar: keine Eingabe nötig (Zwischenablage, keine, optionales Argument).
+    /// Markierung und Pflicht-Argument „brauchen Eingabe“, Ergebnislisten liefern JSON statt Text.
+    public var snippetReady: Bool { output != .list && !needsQuery && input != .selection }
+
+    /// Argument fürs Skript aus der aufgelösten Eingabe (siehe `resolveInput`).
+    func scriptArgument(_ value: String?) -> String? {
+        switch input {
+        case .query: argument == .none ? nil : value
+        case .clipboard, .selection: value
+        case .none: nil
+        }
+    }
+
+    /// Eingabe für einen Lauf aus der Leiste: `query` = Text nach dem Keyword, `clipboard` = Text der Zwischenablage,
+    /// `selection` = beim Öffnen gelesene Markierung. Fehlt sie, ein Hinweis statt eines leeren Laufs.
+    public func resolveInput(query: String?, clipboard: String?, selection: SelectionRead?) -> Result<String?, WorkflowInputProblem> {
+        switch input {
+        case .query: return .success(query)
+        case .none: return .success(nil)
+        case .clipboard:
+            guard let clipboard, !clipboard.isEmpty else { return .failure(.emptyClipboard) }
+            return .success(clipboard)
+        case .selection:
+            switch selection {
+            case .text(let s) where !s.isEmpty: return .success(s)
+            case .noAccess: return .failure(.noAccess)
+            default: return .failure(.noSelection)
+            }
+        }
+    }
+
+    /// Vorschau der Eingabe für den Untertitel (erste 40 Zeichen, mit Auslassung) oder der Hinweis; nil bei Eingabe in
+    /// gibby und keiner Eingabe. Führt nichts aus.
+    public func inputPreview(clipboard: () -> String?, selection: SelectionRead?) -> String? {
+        guard input == .clipboard || input == .selection else { return nil }
+        switch resolveInput(query: nil, clipboard: input == .clipboard ? clipboard() : nil, selection: selection) {
+        case .success(let v): return "„" + Snippet.preview(v ?? "", max: 40) + "“"
+        case .failure(let p): return p.message
+        }
+    }
+
+    /// Workflow-Treffer mit Eingabe aus Zwischenablage oder Markierung: Vorschau der Eingabe vor dem Untertitel.
+    public static func previewInputs(_ results: [SearchResult], workflows: [Workflow], clipboard: () -> String?,
+                                     selection: SelectionRead?) -> [SearchResult] {
+        results.map { r in
+            guard case .workflow(let id, _) = r.item.action, let w = workflows.first(where: { $0.id == id }),
+                  let preview = w.inputPreview(clipboard: clipboard, selection: selection) else { return r }
+            let i = r.item
+            let item = SearchItem(id: i.id, kind: i.kind, title: i.title, subtitle: preview + " · " + i.subtitle, path: i.path,
+                                  argument: i.argument, action: i.action, icon: i.icon, confirm: i.confirm, autocomplete: i.autocomplete)
+            return SearchResult(item: item, score: r.score)
+        }
     }
 
     /// Ordnername: nur Buchstaben, Ziffern, `-` und `_`.
@@ -282,6 +363,8 @@ public enum WorkflowPackage {
         w.id = UUID().uuidString
         w.name = name
         w.script = text
+        // Importiert bleibt aus, bis der Nutzer ihn einschaltet
+        w.enabled = false
         return w
     }
 }

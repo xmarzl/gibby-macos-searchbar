@@ -51,6 +51,8 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     /// Etwas läuft noch, das ein Beenden (Update) abbrechen würde.
     var isBusy: Bool { runningWorkflow != nil || fetchingSecret || unlockBusy }
     private var previousApp: NSRunningApplication?
+    /// Markierter Text der vorigen App (nur bei Workflows mit Eingabe „Markierter Text“), nur bis zum Schließen.
+    private var selectedText: SelectionRead?
     private var anchor = NSPoint.zero // midX, Oberkante des Panels
     private var iconCache = LRUCache<String, NSImage>(capacity: 200)
     private let favicons = FaviconLoader()
@@ -104,14 +106,30 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         updateStatusChanged()
     }
 
-    /// Asynchron gescheiterte Aktion (AppleScript, pmset): Suchleiste mit Fehlermeldung zeigen.
+    /// Asynchron gescheiterte Aktion (AppleScript, pmset, IOKit, Workflow): Suchleiste mit Fehlermeldung zeigen.
+    /// Wann sofort, regelt `ActionFailure.notice` (direkte Nutzeraktion immer, sonst nur kurz nach der Aktion).
     @objc private func actionFailed(_ note: Notification) {
-        guard let message = note.userInfo?["message"] as? String else { return }
-        // Nur kurz nach der Aktion öffnen, sonst stiehlt eine späte Meldung den Fokus anderer Apps; dann beim nächsten Öffnen.
-        guard panel.isVisible || Date().timeIntervalSince(lastActionAt) < 5 else { pendingMessage = message; return }
+        let info = note.userInfo
+        guard let failure = info?["failure"] as? ActionFailure ?? (info?["message"] as? String).map(ActionFailure.text) else { return }
+        let notice = failure.notice(direct: info?["direct"] as? Bool ?? false, panelVisible: panel.isVisible,
+                                    sinceAction: Date().timeIntervalSince(lastActionAt),
+                                    assistantSuppressed: SetupAssistant.suppressed)
+        guard notice.showNow else { pendingMessage = notice.message; return }
         if !panel.isVisible { show() }
         pendingConfirm = nil
-        showStatus(message)
+        present(notice)
+    }
+
+    /// Meldung in der Statuszeile; ein Hinweis-Treffer („Automation erlauben“) ersetzt die Trefferliste.
+    private func present(_ notice: FailureNotice) {
+        showStatus(notice.message)
+        guard let hint = notice.hint, actionMode == nil, unlocking == nil else { return }
+        searchToken?.cancel()
+        generation += 1
+        results = [SearchResult(item: hint, score: 1)]
+        selected = 0
+        movedSelection = false
+        refresh()
     }
 
     @objc private func updateStatusChanged() {
@@ -238,6 +256,8 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     func show(query: String = "") {
         let front = NSWorkspace.shared.frontmostApplication
         previousApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
+        // Vor dem Aktivieren der Leiste, solange die vorige App ihre Markierung noch zeigt
+        if previousApp != nil { selectedText = SelectionReader.readIfNeeded(engine.workflows.items) }
         if Date().timeIntervalSince(lastIndex) > 60 { reindex() }
         leaveUnlock()
         input.stringValue = ""
@@ -288,6 +308,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     func hide(restoreFocus: Bool) {
         let prev = previousApp
         previousApp = nil
+        selectedText = nil
         secureInput.stringValue = ""
         guard panel.isVisible else { return }
         searchToken?.cancel()
@@ -356,7 +377,8 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     private func apply(_ new: [SearchResult], generation gen: Int) {
         guard gen == generation else { return }
         let keep = movedSelection && results.indices.contains(selected) ? results[selected].item.id : nil
-        results = Array(new.prefix(theme.rowCount))
+        results = Workflow.previewInputs(Array(new.prefix(theme.rowCount)), workflows: engine.workflows.items,
+                                          clipboard: { NSPasteboard.general.string(forType: .string) }, selection: selectedText)
         selected = keep.flatMap { id in results.firstIndex { $0.item.id == id } } ?? 0
         if keep == nil { movedSelection = false }
         refresh()
@@ -638,6 +660,28 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         let query = input.stringValue
         // Verlauf und Snippets: in die Zwischenablage, Leiste zu, in die vorige App einfügen (Cmd+Enter: nur kopieren)
         switch item.action {
+        case .snippet(let id) where Paster.hasWorkflows(item.action):
+            // `{workflow:…}`: Workflows laufen erst, dann wie unten. Fehler: Statuszeile, nichts eingefügt.
+            guard runningWorkflow == nil else { return }
+            runningWorkflow = "snippet:" + id
+            clearConfirm()
+            lastActionAt = Date()
+            remember(query, item)
+            let target = previousApp
+            showStatus(L10n.t("app.workflow.running", ["name": item.title]))
+            Paster.putSnippet(id, workflows: engine.workflows) { [weak self] result in
+                guard let self else { return }
+                self.runningWorkflow = nil
+                switch result {
+                case .failure(let f):
+                    if f.message.isEmpty { NSSound.beep() } else { self.report(f.message) }
+                case .success(let left):
+                    guard self.panel.isVisible else { return }
+                    self.hide(restoreFocus: true)
+                    if !reveal { Paster.paste(into: target, left: left) }
+                }
+            }
+            return
         case .clipboard, .snippet:
             guard let left = Paster.put(item.action, store: engine.clipboard) else { NSSound.beep(); return }
             remember(query, item)
@@ -648,8 +692,14 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         case .workflow(let id, let argument):
             guard let w = engine.workflows.item(id: id) else { NSSound.beep(); return }
             clearConfirm()
-            remember(query, item)
-            runWorkflow(w, argument: argument)
+            // Eingabe laut Workflow: Text nach dem Keyword, Zwischenablage, Markierung oder keine. Fehlt sie: Hinweis.
+            let clip = w.input == .clipboard ? NSPasteboard.general.string(forType: .string) : nil
+            switch w.resolveInput(query: argument, clipboard: clip, selection: selectedText) {
+            case .failure(let problem): showStatus(problem.message)
+            case .success(let value):
+                remember(query, item)
+                runWorkflow(w, argument: value, query: argument)
+            }
             return
         case .workflowItem(let id, let arg):
             guard let w = engine.workflows.item(id: id) else { NSSound.beep(); return }
@@ -694,8 +744,8 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
             hide(restoreFocus: restore)
         case .autocomplete(let text):
             complete(text)
-        case .failed(let message):
-            showStatus(message)
+        case .failed(let failure):
+            present(failure.notice(direct: true, panelVisible: true, sinceAction: 0, assistantSuppressed: SetupAssistant.suppressed))
         }
     }
 
@@ -709,7 +759,8 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     // MARK: Workflows
 
     /// Skript im Hintergrund, die Leiste bleibt bis zum Ergebnis offen. Fehler (stderr, Zeitlimit) in der Statuszeile.
-    private func runWorkflow(_ w: Workflow, argument: String?) {
+    /// `query`: Text nach dem Keyword (Schlüssel der Ergebnisliste), wenn `argument` aus Zwischenablage oder Markierung kommt.
+    private func runWorkflow(_ w: Workflow, argument: String?, query: String? = nil) {
         guard runningWorkflow == nil else { return }
         runningWorkflow = w.id
         lastActionAt = Date()
@@ -719,7 +770,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let run = WorkflowRunner.run(w, argument: argument, in: folder)
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.workflowFinished(w, argument: argument, run: run, target: target) }
+                MainActor.assumeIsolated { self?.workflowFinished(w, argument: query ?? argument, run: run, target: target) }
             }
         }
     }
@@ -745,13 +796,14 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         switch output {
         case .none, .list:
             hide(restoreFocus: true)
-        case .clipboard, .paste:
+        case .clipboard, .paste, .replace:
             guard !text.isEmpty else { report(L10n.t("app.workflow.noOutput", ["name": name])); return }
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setString(text, forType: .string)
             hide(restoreFocus: true)
-            if output == .paste { Paster.paste(into: target, left: 0) }
+            // Ersetzen: Einfügen in die vorige App, deren Markierung dabei ersetzt wird
+            if output != .clipboard { Paster.paste(into: target, left: 0) }
         case .notification:
             Notifier.post(title: name, body: text) { [weak self] ok in
                 MainActor.assumeIsolated {

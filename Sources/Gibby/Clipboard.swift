@@ -123,16 +123,52 @@ enum Paster {
             store.touch(id: id)
             return 0
         case .snippet(let id):
-            guard let s = ConfigStore.shared.config.snippets.items.first(where: { $0.id == id }) else { return nil }
-            let r = Snippet.expand(s.text, clipboard: pb.string(forType: .string))
-            pb.clearContents()
-            // Flüchtig markiert: Verlauf (auch fremder) nimmt eingefügte Snippets nicht auf
-            pb.setString(r.text, forType: .string)
-            pb.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
-            ClipboardWatcher.shared.skipCurrent()
-            return r.cursorLeft
+            guard let s = snippet(id) else { return nil }
+            return write(Snippet.expand(s.text, clipboard: pb.string(forType: .string)))
         default:
             return nil
+        }
+    }
+
+    private static func snippet(_ id: String) -> Snippet? {
+        ConfigStore.shared.config.snippets.items.first { $0.id == id }
+    }
+
+    /// Eingesetzten Snippet-Text in die Zwischenablage, Rückgabe: Pfeil-links für `{cursor}`.
+    private static func write(_ r: (text: String, cursorLeft: Int)) -> Int {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        // Flüchtig markiert: Verlauf (auch fremder) nimmt eingefügte Snippets nicht auf
+        pb.setString(r.text, forType: .string)
+        pb.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        ClipboardWatcher.shared.skipCurrent()
+        return r.cursorLeft
+    }
+
+    /// Snippet mit `{workflow:…}`-Platzhalter (dann läuft `putSnippet` statt `put`).
+    static func hasWorkflows(_ action: ItemAction) -> Bool {
+        guard case .snippet(let id) = action, let s = snippet(id) else { return false }
+        return !SnippetWorkflows.keywords(in: s.text).isEmpty
+    }
+
+    /// Wie `put` für ein Snippet mit Workflow-Platzhaltern: die Workflows laufen im Hintergrund (je höchstens 5 s, 10 KB),
+    /// danach kommt der Text in die Zwischenablage. Fehler (aus, unbekannt, Zeitlimit): nichts eingefügt, Text in `done`.
+    static func putSnippet(_ id: String, workflows store: WorkflowStore,
+                           done: @escaping @MainActor (Result<Int, SnippetWorkflows.Failure>) -> Void) {
+        // Gelöscht zwischen Auswahl und Lauf: leerer Text, der Aufrufer gibt nur einen Signalton
+        guard let s = snippet(id) else { return done(.failure(.init(message: ""))) }
+        let clipboard = NSPasteboard.general.string(forType: .string)
+        let on = ConfigStore.shared.config.isEnabled(feature: "workflows")
+        let all = store.items
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = SnippetWorkflows.resolve(s.text, workflows: all, featureOn: on, clipboard: clipboard) { w, arg in
+                WorkflowRunner.run(w, argument: arg, in: store.folder(id: w.id), maxOutput: SnippetWorkflows.maxOutput)
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    done(result.map { write(Snippet.expand(s.text, clipboard: clipboard, workflows: $0)) })
+                }
+            }
         }
     }
 
@@ -230,5 +266,32 @@ final class Thumbnails {
             kCGImageSourceThumbnailMaxPixelSize: max(1, Int(pixels)),
         ]
         return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+}
+
+/// Markierter Text der vorderen App per Bedienungshilfen (AXFocusedUIElement → AXSelectedText), ohne Tastendruck.
+/// Nur lesen, nur im Speicher; jede Abfrage höchstens 0,2 s, damit eine hängende App die Leiste nicht aufhält.
+@MainActor
+enum SelectionReader {
+    /// Nur wenn ein aktivierter Workflow die Markierung als Eingabe nutzt, sonst nil (keine Abfrage).
+    static func readIfNeeded(_ workflows: [Workflow]) -> SelectionRead? {
+        guard ConfigStore.shared.config.isEnabled(feature: "workflows"),
+              workflows.contains(where: { $0.enabled && $0.input == .selection }) else { return nil }
+        return read()
+    }
+
+    static func read() -> SelectionRead {
+        guard AXIsProcessTrusted() else { return .noAccess }
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.2)
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return .empty }
+        let element = focused as! AXUIElement   // Typ oben geprüft
+        AXUIElementSetMessagingTimeout(element, 0.2)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &value) == .success,
+              let text = value as? String, !text.isEmpty else { return .empty }
+        return .text(text)
     }
 }

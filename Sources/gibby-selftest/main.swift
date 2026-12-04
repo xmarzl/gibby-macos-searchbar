@@ -173,6 +173,8 @@ if mode == "core" || mode == "all" { runCorePhase23() }
 if mode == "core" || mode == "all" { runCorePhase25() }
 if mode == "core" || mode == "all" { runCorePhase26() }
 if mode == "core" || mode == "all" { runCorePhase28() }
+if mode == "core" || mode == "all" { runCorePhase29() }
+if mode == "core" || mode == "all" { runCorePhase30() }
 if mode == "calc" || mode == "all" { runCalc() }
 if mode == "calc" || mode == "all" { runCalcPhase27() }
 if mode == "config" || mode == "all" { runConfig() }

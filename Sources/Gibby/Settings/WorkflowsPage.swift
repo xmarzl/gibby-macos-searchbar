@@ -61,6 +61,7 @@ final class WorkflowsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
     private let active = GSwitch()
     private let name = GTextField()
     private let keyword = GTextField(mono: true)
+    private let inputSource = GPopup(WorkflowInput.allCases.map { .init(id: $0.rawValue, title: S("wf.in." + $0.rawValue)) })
     private let argument = GPopup(WorkflowArgument.allCases.map { .init(id: $0.rawValue, title: S("wf.arg." + $0.rawValue)) })
     private let language = GPopup(WorkflowLanguage.allCases.map { .init(id: $0.rawValue, title: $0.title) })
     private let output = GPopup(WorkflowOutput.allCases.map { .init(id: $0.rawValue, title: S("wf.out." + $0.rawValue)) })
@@ -71,6 +72,8 @@ final class WorkflowsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
     private let empty = SettingsStyle.label(S("wf.empty"), size: 12, color: GStyle.secondary)
     private let message = SettingsStyle.label("", size: 12, color: GStyle.secondary)
     private var listRows: [FormRow] = []
+    private var argumentRow: FormRow?
+    private var liveRow: FormRow?
     private var rows: [Workflow] = []
     private var query = ""
     private var currentID: String?
@@ -102,7 +105,7 @@ final class WorkflowsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
         script.setAccessibilityLabel(S("wf.script"))
         active.onAction = { [weak self] in self?.commit() }
         live.onAction = { [weak self] in self?.commit() }
-        for p in [argument, language, output, itemOutput] { p.onSelect = { [weak self] _ in self?.commit() } }
+        for p in [inputSource, argument, language, output, itemOutput] { p.onSelect = { [weak self] _ in self?.commit() } }
         // Gleiche linke und rechte Kante für Felder und Auswahllisten (deren Fläche ist um `GControl.pad` eingerückt)
         name.widthAnchor.constraint(equalToConstant: Self.fieldWidth).isActive = true
         keyword.widthAnchor.constraint(equalToConstant: Self.fieldWidth).isActive = true
@@ -116,6 +119,7 @@ final class WorkflowsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
             FormRow(label: S("wf.active"), control: nil, hint: S("wf.active.hint"), toggle: active),
             FormRow(label: S("wf.name"), control: name, hint: S("name.hint")),
             FormRow(label: S("wf.kw"), control: keyword, hint: S("wf.kw.hint")),
+            FormRow(label: S("wf.input"), control: Self.aligned(inputSource), hint: S("wf.input.hint")),
             FormRow(label: S("wf.argument"), control: Self.aligned(argument), hint: S("wf.argument.hint")),
             FormRow(label: S("wf.language"), control: Self.aligned(language), hint: S("wf.language.hint")),
             FormRow(label: S("wf.output"), control: Self.aligned(output), hint: S("wf.output.hint")),
@@ -123,7 +127,9 @@ final class WorkflowsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
             FormRow(label: S("wf.live"), control: nil, hint: S("wf.live.hint"), toggle: live),
             FormRow(label: S("wf.timeout"), control: timeout, hint: S("wf.timeout.hint")),
         ]
-        listRows = [entries[6], entries[7]]
+        argumentRow = entries[4]
+        listRows = [entries[7], entries[8]]
+        liveRow = entries[8]
         for r in entries {
             r.highlightsOnHover = false
             if !r.hasToggle { r.alignWithToggles(true) }
@@ -223,6 +229,7 @@ final class WorkflowsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
         active.isOn = w?.enabled ?? false
         name.stringValue = w?.name ?? ""
         keyword.stringValue = w?.keyword ?? ""
+        inputSource.selectedID = (w?.input ?? .query).rawValue
         argument.selectedID = (w?.argument ?? .none).rawValue
         language.selectedID = (w?.language ?? .zsh).rawValue
         output.selectedID = (w?.output ?? .notification).rawValue
@@ -231,15 +238,19 @@ final class WorkflowsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
         timeout.stringValue = String(w?.timeout ?? 10)
         script.string = w?.script ?? ""
         let on = w != nil
-        for c in [active, argument, language, output, itemOutput, live] as [GControl] { c.isEnabled = on }
+        for c in [active, inputSource, argument, language, output, itemOutput, live] as [GControl] { c.isEnabled = on }
         for f in [name, keyword, timeout] { f.isEnabled = on; f.alphaValue = on ? 1 : 0.45 }
         script.isEditable = on
         name.placeholder = on ? "" : S("wf.none")
-        showListRows(w?.output == .list)
+        showRows(w)
     }
 
-    private func showListRows(_ on: Bool) {
-        for r in listRows where r.isHidden == on { r.isHidden = !on }
+    /// Ergebnisliste-Zeilen nur bei Ausgabe „Ergebnisliste“; Argument und Live-Filter nur bei Eingabe in gibby.
+    private func showRows(_ w: Workflow?) {
+        let list = w?.output == .list, query = (w?.input ?? .query) == .query
+        for r in listRows { r.isHidden = !list }
+        if !query { liveRow?.isHidden = true }
+        argumentRow?.isHidden = !query
     }
 
     /// Geänderte Felder des aktuellen Workflows speichern.
@@ -249,11 +260,12 @@ final class WorkflowsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
         new.enabled = active.isOn
         new.name = name.stringValue.trimmingCharacters(in: .whitespaces)
         new.keyword = Workflow.cleanKeyword(keyword.stringValue)
+        new.input = WorkflowInput(rawValue: inputSource.selectedID) ?? old.input
         new.argument = WorkflowArgument(rawValue: argument.selectedID) ?? old.argument
         new.language = WorkflowLanguage(rawValue: language.selectedID) ?? old.language
         new.output = WorkflowOutput(rawValue: output.selectedID) ?? old.output
         new.itemOutput = WorkflowOutput(rawValue: itemOutput.selectedID) ?? old.itemOutput
-        new.liveFilter = live.isOn
+        new.liveFilter = live.isOn && new.input == .query
         if let t = Int(timeout.stringValue.trimmingCharacters(in: .whitespaces)) {
             new.timeout = min(Workflow.timeoutRange.upperBound, max(Workflow.timeoutRange.lowerBound, t))
         }
@@ -268,7 +280,7 @@ final class WorkflowsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
         // Ungültige oder begrenzte Werte sichtbar korrigieren
         if keyword.currentEditor() == nil { keyword.stringValue = new.keyword }
         if timeout.currentEditor() == nil { timeout.stringValue = String(new.timeout) }
-        showListRows(new.output == .list)
+        showRows(new)
         guard new != old else { return }
         store.save(new)
         if let i = rows.firstIndex(where: { $0.id == id }) {
@@ -462,7 +474,8 @@ final class WorkflowImportSheet: NSViewController {
         let title = SettingsStyle.label(S("wf.import.title"), size: 15, weight: .semibold)
         let group = FormGroup()
         var pairs: [(String, String, Bool)] = [
-            (S("wf.name"), w.name, false), (S("wf.kw"), w.keyword, true), (S("wf.argument"), S("wf.arg." + w.argument.rawValue), false),
+            (S("wf.name"), w.name, false), (S("wf.kw"), w.keyword, true), (S("wf.input"), S("wf.in." + w.input.rawValue), false),
+            (S("wf.argument"), S("wf.arg." + w.argument.rawValue), false),
             (S("wf.language"), w.language.title, false), (S("wf.output"), S("wf.out." + w.output.rawValue), false),
         ]
         if w.output == .list {

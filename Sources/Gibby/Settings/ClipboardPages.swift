@@ -273,13 +273,14 @@ final class SnippetsPage: FormPage {
 
     private func showEditor() {
         let editor = SnippetsEditor()
-        presentAsSheet(ListSheet(title: S("snip.list"), size: NSSize(width: 780, height: 500), owner: editor, body: editor.view,
+        presentAsSheet(ListSheet(title: S("snip.list"), size: NSSize(width: 880, height: 540), owner: editor, body: editor.view,
                                  grouped: false, filter: { editor.filter($0) }) { [weak self] in self?.binder.refresh() })
     }
 }
 
-/// Snippets bearbeiten: links Liste mit „+ −“, rechts Name, Keyword, Sammlung und Text (mehrzeilig).
+/// Snippets bearbeiten: links Liste mit „+ −“, rechts Name, Keyword, Sammlung, Platzhalter-Chips und Text (mehrzeilig).
 /// Felder speichern am Ende der Eingabe, auch beim Wechsel der Auswahl und beim Schließen.
+/// Chips fügen an der Cursorposition des Texts ein; ein Mausklick darauf nimmt dem Text den Fokus nicht.
 @MainActor
 final class SnippetsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSTextViewDelegate {
     private let table = SettingsList.table([("name", S("snip.name"), 150, true), ("keyword", S("snip.kw"), 70, false)],
@@ -288,6 +289,8 @@ final class SnippetsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate
     private let keyword = GTextField(mono: true)
     private let collection = GTextField()
     private let text = GTextArea()
+    private var chips: [InsertChip] = []
+    private var placeholderRow: FormRow?
     private let empty = SettingsStyle.label(S("snip.empty"), size: 12, color: GStyle.secondary)
     private var rows: [Snippet] = []
     private var query = ""
@@ -324,6 +327,24 @@ final class SnippetsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate
             form.addArrangedSubview(r)
             r.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
         }
+        // Platzhalter-Zeile: je Platzhalter ein Chip (Tooltip mit Beispiel), dazu „Workflow ▾“
+        let examples = Snippet.expand("{date}\u{1}{time}\u{1}{datetime}").text.components(separatedBy: "\u{1}")
+        for (i, token) in Snippet.placeholders.enumerated() {
+            let name = String(token.dropFirst().dropLast())
+            let hint = S("snip.ph." + name + ".hint", ["example": i < examples.count ? examples[i] : ""])
+            chips.append(InsertChip(token, hint: hint) { [weak self] in self?.insert(token) })
+        }
+        let workflowChip = InsertChip(S("snip.wf"), hint: S("snip.wf.hint"), mono: false)
+        workflowChip.onAction = { [weak self, weak workflowChip] in if let workflowChip { self?.showWorkflows(workflowChip) } }
+        chips.append(workflowChip)
+        let chipRow = NSStackView(views: chips)
+        chipRow.spacing = 4
+        let ph = FormRow(label: S("snip.placeholders"), control: chipRow, hint: S("snip.ph.row.hint"))
+        ph.highlightsOnHover = false
+        ph.heightAnchor.constraint(equalToConstant: SettingsStyle.rowHeight).isActive = true
+        form.addArrangedSubview(ph)
+        ph.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
+        placeholderRow = ph
         let textLabel = SettingsStyle.label(S("snip.text"))
         text.setAccessibilityLabel(S("snip.text"))
         for v in [form, textLabel, text] as [NSView] {
@@ -337,7 +358,7 @@ final class SnippetsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate
         NSLayoutConstraint.activate([
             listGroup.topAnchor.constraint(equalTo: view.topAnchor),
             listGroup.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            listGroup.widthAnchor.constraint(equalToConstant: 270),
+            listGroup.widthAnchor.constraint(equalToConstant: 250),
             listGroup.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             box.topAnchor.constraint(equalTo: listGroup.topAnchor),
             box.leadingAnchor.constraint(equalTo: listGroup.leadingAnchor),
@@ -359,6 +380,9 @@ final class SnippetsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate
             text.bottomAnchor.constraint(equalTo: fields.bottomAnchor, constant: -SettingsStyle.inset),
             text.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
         ])
+        let click = NSClickGestureRecognizer(target: self, action: #selector(clicked(_:)))
+        click.delaysPrimaryMouseButtonEvents = false
+        view.addGestureRecognizer(click)
         reload()
         if !rows.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false) }
         load()
@@ -369,6 +393,63 @@ final class SnippetsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate
         query = q.trimmingCharacters(in: .whitespaces)
         reload()
         load()
+    }
+
+    /// Textansicht im `GTextArea` (Auswahl und Einfügen mit Widerrufen).
+    private var textView: NSTextView? { (text.subviews.first as? NSScrollView)?.documentView as? NSTextView }
+
+    /// `token` an Cursor bzw. Markierung einfügen (`Snippet.insert`), Text behält den Fokus, sofort speichern.
+    private func insert(_ token: String) {
+        guard currentID != nil, let tv = textView, tv.isEditable else { NSSound.beep(); return }
+        let old = tv.string as NSString
+        let r = Snippet.insert(token, into: tv.string, selection: tv.selectedRange())
+        let length = (token as NSString).length
+        let replaced = NSRange(location: r.selection.location - length, length: old.length + length - (r.text as NSString).length)
+        if tv.window?.firstResponder !== tv { tv.window?.makeFirstResponder(tv) }
+        guard tv.shouldChangeText(in: replaced, replacementString: token) else { return }
+        tv.replaceCharacters(in: replaced, with: token)
+        tv.didChangeText()
+        tv.setSelectedRange(r.selection)
+        tv.scrollRangeToVisible(r.selection)
+        commit()
+    }
+
+    /// Aktivierte Workflows (ohne Ergebnisliste); was Eingabe braucht (Markierung, Pflicht-Argument), ist ausgegraut.
+    private func showWorkflows(_ sender: NSView) {
+        let on = ConfigStore.shared.config.isEnabled(feature: "workflows")
+        let all = on ? (SettingsWindowController.engine?.workflows.items ?? []).filter {
+            $0.enabled && !$0.keyword.isEmpty && $0.output != .list
+        } : []
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for w in all {
+            let ready = w.snippetReady
+            let item = NSMenuItem(title: w.name + " · " + w.keyword + (ready ? "" : " – " + S("snip.wf.needsInput")),
+                                  action: #selector(pickWorkflow(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = w.keyword
+            item.isEnabled = ready
+            menu.addItem(item)
+        }
+        if all.isEmpty {
+            let item = NSMenuItem(title: S("snip.wf.empty"), action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 2), in: sender)
+    }
+
+    @objc private func pickWorkflow(_ item: NSMenuItem) {
+        guard let kw = item.representedObject as? String else { return }
+        insert(SnippetWorkflows.token(kw))
+    }
+
+    /// Klick neben Text und Chips beendet die Texteingabe (speichert über `textDidEndEditing`).
+    @objc private func clicked(_ g: NSClickGestureRecognizer) {
+        guard let tv = textView, let window = view.window, window.firstResponder === tv else { return }
+        let p = g.location(in: view)
+        let keep = [text, placeholderRow].compactMap { $0 }.contains { $0.convert($0.bounds, to: view).contains(p) }
+        if !keep { window.makeFirstResponder(nil) }
     }
 
     /// Liste neu lesen, Auswahl bleibt auf ihrem Snippet.
@@ -392,6 +473,7 @@ final class SnippetsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate
         collection.stringValue = s?.collection ?? ""
         text.string = s?.text ?? ""
         for f in [name, keyword, collection] { f.isEnabled = s != nil; f.alphaValue = s != nil ? 1 : 0.45 }
+        for c in chips { c.isEnabled = s != nil }
         text.isEditable = s != nil
         name.placeholder = s == nil ? S("snip.none") : ""
     }
@@ -476,4 +558,43 @@ final class SnippetsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate
     func controlTextDidEndEditing(_ obj: Notification) { commit() }
 
     func textDidEndEditing(_ notification: Notification) { commit() }
+}
+
+/// Anklickbarer Chip (Platzhalter oder „Workflow ▾“). Ein Mausklick macht ihn nicht zum Ersthelfer, so bleiben Fokus,
+/// Cursor und Markierung des Textfelds erhalten; per Tab ist er trotzdem erreichbar (Leertaste, Enter).
+@MainActor
+private final class InsertChip: GControl {
+    private let text: String
+    private let font: NSFont
+
+    init(_ text: String, hint: String, mono: Bool = true, action: (() -> Void)? = nil) {
+        self.text = text
+        font = mono ? .monospacedSystemFont(ofSize: 11.5, weight: .medium) : .systemFont(ofSize: 12, weight: .medium)
+        super.init(frame: .zero)
+        onAction = action
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(text)
+        setAccessibilityHelp(hint)
+        Tooltip.attach(hint, to: self)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var acceptsFirstResponder: Bool { isEnabled && NSApp.currentEvent?.type != .leftMouseDown }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: ceil((text as NSString).size(withAttributes: [.font: font]).width) + 10 + 2 * Self.pad, height: 22 + 2 * Self.pad)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let r = body
+        let path = NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5)
+        GStyle.alpha(GStyle.accent, 0.14 + 0.1 * hover + (isPressed ? 0.1 : 0)).setFill()
+        path.fill()
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: GStyle.text]
+        let size = (text as NSString).size(withAttributes: attrs)
+        (text as NSString).draw(at: NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2), withAttributes: attrs)
+        drawFocus(r, radius: 5)
+    }
 }

@@ -12,6 +12,13 @@ public struct WorkflowRun: Sendable {
     public let error: String
     public let exitCode: Int32
 
+    public init(status: Status, output: String, error: String, exitCode: Int32) {
+        self.status = status
+        self.output = output
+        self.error = error
+        self.exitCode = exitCode
+    }
+
     /// Text für die Statuszeile, nil bei Erfolg.
     public func failureText(_ w: Workflow) -> String? {
         switch status {
@@ -32,11 +39,12 @@ public enum WorkflowRunner {
     static let maxError = 64 * 1024
 
     /// Interpreter mit Skriptdatei `<folder>/script`, Arbeitsordner `folder`, stdin leer.
-    /// Zeitlimit, Abbruch oder mehr als 1 MB stdout beenden die ganze Prozessgruppe.
-    public static func run(_ w: Workflow, argument: String?, in folder: URL,
+    /// Zeitlimit, Abbruch oder mehr als `maxOutput` Bytes stdout (Standard 1 MB) beenden die ganze Prozessgruppe.
+    /// `argument`: aufgelöste Eingabe (Text nach dem Keyword, Zwischenablage oder Markierung, siehe `Workflow.input`).
+    public static func run(_ w: Workflow, argument: String?, in folder: URL, maxOutput: Int = maxOutput,
                            isCancelled: @escaping @Sendable () -> Bool = { false }) -> WorkflowRun {
         let (exe, pre) = w.language.command
-        let arg = w.argument == .none ? nil : argument
+        let arg = w.scriptArgument(argument)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = pre + [folder.appendingPathComponent("script").path] + (arg.map { [$0] } ?? [])

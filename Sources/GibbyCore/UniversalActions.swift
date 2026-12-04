@@ -126,7 +126,7 @@ public enum UniversalActions {
             return mailActions(m)
         }
         if cfg.isEnabled(feature: "workflows") {
-            for w in workflows where w.enabled && w.argument != .none {
+            for w in workflows where w.enabled && w.input == .query && w.argument != .none {
                 out.append(UniversalAction(kind: .workflow(w.id), title: w.name, symbol: "bolt"))
             }
         }

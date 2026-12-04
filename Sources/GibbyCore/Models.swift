@@ -22,6 +22,7 @@ public enum ItemAction: Sendable, Hashable {
     case music(MusicCommand)                 // Musik-App steuern
     case musicPlay(kind: MusicHit.Kind, id: String)  // Titel, Album oder Playlist abspielen
     case musicAccess                         // Automation-Recht für Musik anfragen (sonst Einrichtungsassistent)
+    case setupAssistant                      // Einrichtungsassistent öffnen (Hinweis nach Fehler, auch bei „nicht mehr anzeigen“)
     case password(PasswordProviderID, id: String)  // Enter: Passwort kopieren, Cmd+Enter: Benutzername
     case passwordUnlock(PasswordProviderID)  // sicheres Eingabefeld für das Master-Passwort
     /// Enter: in Apple Mail öffnen, Cmd+Enter: emlx-Datei im Finder zeigen.

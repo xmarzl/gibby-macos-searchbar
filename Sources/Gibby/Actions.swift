@@ -1,31 +1,38 @@
 import AppKit
 import ApplicationServices
 import GibbyCore
+import IOKit.pwr_mgt
+import os
 
 /// Ergebnis einer Aktion für das Panel.
 enum ActionOutcome {
     case close(restoreFocus: Bool)
     case autocomplete(String)
-    case failed(String)
+    case failed(ActionFailure)
 }
 
-/// Führt `ItemAction`-Fälle aus. Nur öffentliche Wege: NSWorkspace, AppleScript (System Events), pmset.
-/// AppleScript und pmset laufen asynchron; Fehler kommen danach über `didFail`.
+/// Führt `ItemAction`-Fälle aus. Nur öffentliche Wege: NSWorkspace, IOKit, AppleScript (System Events), pmset.
+/// AppleScript und pmset laufen asynchron; Fehler kommen danach über `didFail`. Kein Fehlschlag bleibt still.
 @MainActor
 enum Actions {
-    /// Asynchroner Fehlschlag (AppleScript, pmset), auf dem Main-Thread gepostet, nachdem das Panel schon zu ist.
-    /// `userInfo["message"]`: fertiger Text für die Statuszeile.
+    /// Asynchroner Fehlschlag (AppleScript, pmset, IOKit), auf dem Main-Thread gepostet, nachdem das Panel schon zu ist.
+    /// `userInfo["failure"]`: `ActionFailure`; `userInfo["direct"]`: true = vom Nutzer gerade ausgelöst (immer zeigen).
+    /// Ältere Absender schicken nur `userInfo["message"]` (Text).
     static let didFail = Notification.Name("GibbyActionDidFail")
+
+    /// Beginn und Ergebnis jedes Fremdprozesses und Skripts: `/usr/bin/log show --predicate 'subsystem == "local.gibby"'`.
+    /// Öffentlich nur Aktionsname und Codes, die Ausgabe bleibt privat.
+    nonisolated private static let log = Logger(subsystem: "local.gibby", category: "actions")
 
     static func run(_ action: ItemAction) -> ActionOutcome {
         switch action {
         case .openApp(let path), .openFile(let path):
-            return NSWorkspace.shared.open(URL(fileURLWithPath: path)) ? .close(restoreFocus: false) : .failed(L10n.t("app.action.openFailed"))
+            return NSWorkspace.shared.open(URL(fileURLWithPath: path)) ? .close(restoreFocus: false) : .failed(.text(L10n.t("app.action.openFailed")))
         case .revealFile(let path):
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
             return .close(restoreFocus: false)
         case .openURL(let s):
-            guard let url = URL(string: s), NSWorkspace.shared.open(url) else { return .failed(L10n.t("app.action.invalidURL")) }
+            guard let url = URL(string: s), NSWorkspace.shared.open(url) else { return .failed(.text(L10n.t("app.action.invalidURL"))) }
             return .close(restoreFocus: false)
         case .copyText(let text):
             let pb = NSPasteboard.general
@@ -51,6 +58,10 @@ enum Actions {
         case .musicAccess:
             PermissionRequest.requestMusic()
             return .close(restoreFocus: false)
+        case .setupAssistant:
+            // Direkter Klick des Nutzers: öffnet auch bei „Dieses Fenster nicht mehr anzeigen“
+            NotificationCenter.default.post(name: SetupAssistant.openRequest, object: nil)
+            return .close(restoreFocus: false)
         case .mail(let m):
             return mail(m)
         case .clipboard, .snippet, .workflow, .workflowItem, .password, .passwordUnlock:
@@ -70,9 +81,9 @@ enum Actions {
 
     // MARK: Musik
 
-    /// AppleScript an die Musik-App, Eingaben nur als argv. Fehler kommen über `didFail`, fehlendes Recht öffnet den Assistenten.
+    /// AppleScript an die Musik-App, Eingaben nur als argv. Fehler kommen über `didFail`, fehlendes Recht mit Hinweis-Treffer.
     private static func music(_ source: String, _ args: [String]) -> ActionOutcome {
-        launch("/usr/bin/osascript", MusicScript.arguments(source, args), app: musicApp)
+        launch("music", "/usr/bin/osascript", MusicScript.arguments(source, args), app: musicApp)
         return .close(restoreFocus: true)
     }
 
@@ -83,16 +94,16 @@ enum Actions {
     /// SSH im Standardterminal: iTerm2 per AppleScript (neues Fenster mit `ssh [-p port] [user@]host`), sonst
     /// `open -b <id> ssh://…`. gibby gibt nie ein Passwort ein: Anmeldung per SSH-Key oder Eingabe im Terminal.
     private static func ssh(_ h: SSHHost) -> ActionOutcome {
-        guard let target = h.sshTarget, let cmd = h.sshCommandLine else { return .failed(L10n.t("app.ssh.invalid")) }
+        guard let target = h.sshTarget, let cmd = h.sshCommandLine else { return .failed(.text(L10n.t("app.ssh.invalid"))) }
         let (host, login) = (target.host, target.login)
         let saved = ConfigStore.shared.config.terminal
         let id = saved.isEmpty ? "com.apple.Terminal" : saved
         guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil else {
-            return .failed(L10n.t("app.ssh.noTerminal", ["id": id]))
+            return .failed(.text(L10n.t("app.ssh.noTerminal", ["id": id])))
         }
         if id == "com.googlecode.iterm2" {
             let line = cmd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            script("tell application id \"\(id)\"\nactivate\ncreate window with default profile command \"\(line)\"\nend tell", app: terminalName(id))
+            script("ssh.iterm", "tell application id \"\(id)\"\nactivate\ncreate window with default profile command \"\(line)\"\nend tell", app: terminalName(id))
             return .close(restoreFocus: false)
         }
         var c = URLComponents()
@@ -100,17 +111,12 @@ enum Actions {
         c.user = login
         c.host = host.contains(":") ? "[\(host)]" : host
         c.port = target.port
-        guard let url = c.url?.absoluteString else { return .failed(L10n.t("app.ssh.invalid")) }
+        guard let url = c.url?.absoluteString else { return .failed(.text(L10n.t("app.ssh.invalid"))) }
         // `open` abseits des Hauptthreads; Exit-Code != 0 heißt: Terminal kann ssh:// nicht öffnen (Meldung über `didFail`).
         let message = L10n.t("app.ssh.openFailed", ["id": id])
         DispatchQueue.global(qos: .userInitiated).async {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            p.arguments = ["-b", id, url]
-            p.standardError = FileHandle.nullDevice
-            var ok = (try? p.run()) != nil
-            if ok { p.waitUntilExit(); ok = p.terminationStatus == 0 }
-            if !ok { DispatchQueue.main.async { MainActor.assumeIsolated { fail(message) } } }
+            let r = runProcess("ssh.open", "/usr/bin/open", ["-b", id, url])
+            if r.status != 0 { report(.text(message)) }
         }
         return .close(restoreFocus: false)
     }
@@ -147,31 +153,29 @@ enum Actions {
         }
         switch cmd {
         case .screensaver:
-            NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Library/CoreServices/ScreenSaverEngine.app"))
+            guard NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Library/CoreServices/ScreenSaverEngine.app")) else {
+                log.info("screensaver failed")
+                return .failed(.text(L10n.t("action.failed", ["error": "ScreenSaverEngine"])))
+            }
         case .showTrash:
-            script("tell application \"Finder\"\nactivate\nopen trash\nend tell", app: "Finder")
+            script("showTrash", "tell application \"Finder\"\nactivate\nopen trash\nend tell", app: "Finder")
         case .emptyTrash:
-            script("tell application \"Finder\" to empty trash", app: "Finder")
+            script("emptyTrash", "tell application \"Finder\" to empty trash", app: "Finder")
         case .logout:
-            script("tell application \"System Events\" to log out", app: "System Events")
+            script("logout", "tell application \"System Events\" to log out", app: "System Events")
         case .sleep:
-            // pmset sleepnow scheitert ohne root (kIOReturnNotPermitted); pmset nur als Rückfall
-            launch("/usr/bin/osascript", ["-e", "tell application \"System Events\" to sleep"], app: "System Events",
-                   fallback: ("/usr/bin/pmset", ["sleepnow"]))
+            sleep()
         case .restart:
-            script("tell application \"System Events\" to restart", app: "System Events")
+            script("restart", "tell application \"System Events\" to restart", app: "System Events")
         case .shutdown:
-            script("tell application \"System Events\" to shut down", app: "System Events")
+            script("shutdown", "tell application \"System Events\" to shut down", app: "System Events")
         case .lock:
             // Tastenkombination Ctrl+Cmd+Q über System Events; braucht das Bedienungshilfen-Recht.
-            guard AXIsProcessTrusted() else {
-                // Ohne Recht: Einrichtungsassistent statt Hinweiszeile oder Systemabfrage.
-                NotificationCenter.default.post(name: SetupAssistant.openRequest, object: nil)
-                return .close(restoreFocus: false)
-            }
-            script("tell application \"System Events\" to keystroke \"q\" using {control down, command down}", app: "System Events")
+            // Ohne Recht: Meldung und Hinweis-Treffer (öffnet den Assistenten), keine Systemabfrage.
+            guard AXIsProcessTrusted() else { return .failed(.accessibilityMissing) }
+            script("lock", "tell application \"System Events\" to keystroke \"q\" using {control down, command down}", app: "System Events")
         case .sleepDisplays:
-            launch("/usr/bin/pmset", ["displaysleepnow"], app: nil)
+            launch("sleepDisplays", "/usr/bin/pmset", ["displaysleepnow"], app: nil)
         case .hide:
             targetApps().forEach { _ = $0.hide() }
         case .quit:
@@ -182,11 +186,11 @@ enum Actions {
             for a in apps where a.activationPolicy == .regular && a.processIdentifier != me
                 && a.bundleIdentifier != "com.apple.finder" { _ = a.terminate() }
         case .volumeUp:
-            script("set volume output volume ((output volume of (get volume settings)) + 6)", app: nil)
+            script("volumeUp", "set volume output volume ((output volume of (get volume settings)) + 6)", app: nil)
         case .volumeDown:
-            script("set volume output volume ((output volume of (get volume settings)) - 6)", app: nil)
+            script("volumeDown", "set volume output volume ((output volume of (get volume settings)) - 6)", app: nil)
         case .mute:
-            script("set volume output muted (not (output muted of (get volume settings)))", app: nil)
+            script("mute", "set volume output muted (not (output muted of (get volume settings)))", app: nil)
         case .eject:
             if let target { eject([URL(fileURLWithPath: target)]) } else { eject(externalVolumes()) }
         case .ejectAll:
@@ -209,68 +213,125 @@ enum Actions {
         for u in urls {
             FileManager.default.unmountVolume(at: u, options: [.allPartitionsAndEjectDisk]) { error in
                 guard let error else { return }
-                let message = L10n.t("app.action.failed", ["error": error.localizedDescription])
-                DispatchQueue.main.async { MainActor.assumeIsolated { fail(message) } }
+                report(.text(L10n.t("action.failed", ["error": error.localizedDescription])))
             }
         }
     }
 
+    // MARK: Ruhezustand
+
+    /// IOKit, dann System Events, dann pmset (`SleepChain`). „Ohne Fehler zurück“ zählt bei Skript und pmset erst,
+    /// wenn macOS den Ruhezustand ankündigt: System Events meldet auch dann Erfolg, wenn loginwindow ihn nicht
+    /// auslösen darf (z. B. SleepDisabled, IOPMSleepSystem 0xE00002E2).
+    private static func sleep() {
+        SleepSignal.shared.start()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let denied = Permission.automation("com.apple.systemevents", ask: false) == OSStatus(errAEEventNotPermitted)
+            let outcome = SleepChain.run(
+                iokit: iokitSleep,
+                automationDenied: denied,
+                script: { confirmed(Date()) { runProcess("sleep.script", "/usr/bin/osascript", ["-e", "tell application \"System Events\" to sleep"]) } },
+                pmset: { confirmed(Date()) { runProcess("sleep.pmset", "/usr/bin/pmset", ["sleepnow"]) } })
+            switch outcome {
+            case .done(let step): log.info("sleep done via \(step.rawValue, privacy: .public)")
+            case .cancelled: log.info("sleep cancelled")
+            case .failed(let failure, let tried):
+                log.info("sleep failed after \(tried.map(\.rawValue).joined(separator: ","), privacy: .public)")
+                report(failure)
+            }
+        }
+    }
+
+    /// `IOPMSleepSystem` über den Root-Domain-Port, ohne Root.
+    nonisolated private static func iokitSleep() -> SleepStepResult {
+        log.info("sleep.iokit start")
+        let port = IOPMFindPowerManagement(kIOMainPortDefault)
+        guard port != 0 else {
+            log.info("sleep.iokit no port")
+            return .failed(code: -1, output: "IOPMFindPowerManagement")
+        }
+        defer { IOServiceClose(port) }
+        let r = IOPMSleepSystem(port)
+        log.info("sleep.iokit result \(String(format: "0x%08X", UInt32(bitPattern: r)), privacy: .public)")
+        return r == 0 ? .ok : .failed(code: r, output: String(format: "IOReturn 0x%08X", UInt32(bitPattern: r)))
+    }
+
+    /// Exit 0 heißt nur „angenommen“: erst die Ankündigung des Ruhezustands (bis 5 s) zählt als Erfolg.
+    nonisolated private static func confirmed(_ start: Date, _ run: () -> (status: Int32, output: String)) -> SleepStepResult {
+        let r = run()
+        guard r.status == 0 else { return .failed(code: r.status, output: r.output) }
+        return SleepSignal.shared.wait(since: start, seconds: 5) ? .ok : .noEffect
+    }
+
+    // MARK: Prozesse
+
     /// AppleScript über osascript. `app`: gesteuerte App, für die Meldung bei fehlendem Automation-Recht.
-    private static func script(_ source: String, app: String?) {
-        launch("/usr/bin/osascript", ["-e", source], app: app)
+    private static func script(_ name: String, _ source: String, app: String?) {
+        launch(name, "/usr/bin/osascript", ["-e", source], app: app)
     }
 
     /// Startet ein Programm abseits des Hauptthreads (Papierkorb leeren kann dauern, die Rechteabfrage wartet
-    /// auf den Nutzer). Scheitert es, kommt `didFail` mit Text; Abbruch durch den Nutzer (-128) bleibt still.
-    /// `fallback`: läuft stattdessen, wenn `SystemCommand.sleepNeedsPmset` zutrifft (nur Ruhezustand).
-    private static func launch(_ path: String, _ arguments: [String], app: String?,
-                               fallback: (path: String, arguments: [String])? = nil) {
+    /// auf den Nutzer). Scheitert es, kommt `didFail` (direkt, mit Hinweis-Treffer bei fehlendem Recht);
+    /// Abbruch durch den Nutzer (-128) bleibt still.
+    private static func launch(_ name: String, _ path: String, _ arguments: [String], app: String?) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: path)
-            p.arguments = arguments
-            let err = Pipe()
-            p.standardError = err
-            p.standardOutput = FileHandle.nullDevice
-            var output = ""
-            var status: Int32 = -1
-            do {
-                try p.run()
-                output = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                p.waitUntilExit()
-                status = p.terminationStatus
-                guard status != 0, !output.contains("(-128)") else { return }
-            } catch {
-                output = error.localizedDescription
-            }
-            let denied = output.contains("(-1743)") || output.contains("(-10004)")
-            let retry = fallback.flatMap { SystemCommand.sleepNeedsPmset(exitCode: status, stderr: output) ? $0 : nil }
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    if let retry { launch(retry.path, retry.arguments, app: nil); return }
-                    // Fehlendes Automation-Recht: Einrichtungsassistent öffnen.
-                    if denied, app == "System Events" || app == "Finder" || app == musicApp {
-                        NotificationCenter.default.post(name: SetupAssistant.openRequest, object: nil)
-                    } else {
-                        fail(failureMessage(output, denied: denied, app: app))
-                        // Andere App ohne Automation-Recht: gleich den Weg zeigen (Systemeinstellungen, Automation)
-                        if denied { NSWorkspace.shared.open(Permission.automation.settingsURL) }
-                    }
-                }
-            }
+            let r = runProcess(name, path, arguments)
+            if let failure = ActionFailure.script(exitCode: r.status, output: r.output, app: app) { report(failure) }
         }
     }
 
-    /// Text für einen gescheiterten Aufruf: fehlendes Automation-Recht oder die Fehlermeldung selbst.
-    nonisolated static func failureMessage(_ stderr: String, denied: Bool, app: String?) -> String {
-        if denied, let app { return L10n.t("app.action.automationDenied", ["app": app]) }
-        // osascript: "0:42: execution error: <Text> (-1743)" -> "<Text> (-1743)"
-        var text = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let r = text.range(of: "execution error: ") { text = String(text[r.upperBound...]) }
-        return L10n.t("app.action.failed", ["error": text.isEmpty ? "?" : text])
+    /// Läuft synchron (nur abseits des Hauptthreads). Ausgabe: stderr und stdout zusammen. Start-Fehler: Status -1.
+    nonisolated private static func runProcess(_ name: String, _ path: String, _ arguments: [String]) -> (status: Int32, output: String) {
+        log.info("\(name, privacy: .public) start")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = arguments
+        let pipe = Pipe()
+        p.standardError = pipe
+        p.standardOutput = pipe
+        var output = ""
+        var status: Int32 = -1
+        do {
+            try p.run()
+            output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            p.waitUntilExit()
+            status = p.terminationStatus
+        } catch {
+            output = error.localizedDescription
+        }
+        log.info("\(name, privacy: .public) exit \(status, privacy: .public) error \(ActionLog.errorNumber(output), privacy: .public) output \(ActionLog.clip(output), privacy: .private)")
+        return (status, output)
     }
 
-    private static func fail(_ message: String) {
-        NotificationCenter.default.post(name: didFail, object: nil, userInfo: ["message": message])
+    /// Meldung einer gerade vom Nutzer ausgelösten Aktion, von jedem Thread aus.
+    nonisolated private static func report(_ failure: ActionFailure) {
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: didFail, object: nil, userInfo: ["failure": failure, "direct": true])
+        }
+    }
+}
+
+/// Merkt sich die letzte Ankündigung des Ruhezustands (`NSWorkspace.willSleepNotification`).
+final class SleepSignal: @unchecked Sendable {
+    static let shared = SleepSignal()
+    private let lock = NSLock()
+    private var last = Date.distantPast
+    private var started = false
+
+    @MainActor func start() {
+        guard !lock.withLock({ let s = started; started = true; return s }) else { return }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { _ in
+            SleepSignal.shared.lock.withLock { SleepSignal.shared.last = Date() }
+        }
+    }
+
+    /// Wartet höchstens `seconds` auf eine Ankündigung nach `since`.
+    func wait(since: Date, seconds: TimeInterval) -> Bool {
+        let end = Date(timeIntervalSinceNow: seconds)
+        repeat {
+            if lock.withLock({ last > since }) { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while Date() < end
+        return lock.withLock { last > since }
     }
 }
