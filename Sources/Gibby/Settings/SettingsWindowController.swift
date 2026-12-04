@@ -72,6 +72,8 @@ enum SettingsPane: String, CaseIterable {
 @MainActor
 final class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
+    /// Name des gespeicherten Fensterrahmens; scripts/check-window.sh setzt "" (nichts in die Benutzer-Defaults).
+    static var frameName = "GibbySettings"
 
     private let frame = SettingsFrameController()
     private var root: SettingsRootController { frame.root }
@@ -89,8 +91,9 @@ final class SettingsWindowController: NSWindowController {
         // Reiter der Funktionen kürzen nie: Platz für alle Titel (de) neben der Seitenleiste; Höhe plus Fußleiste
         window.minSize = NSSize(width: 860, height: 480 + SettingsFooter.height)
         window.center()
-        window.setFrameAutosaveName("GibbySettings")
+        window.setFrameAutosaveName(Self.frameName)
         super.init(window: window)
+        fitFrame()
 
         window.onFind = { [weak self] in self?.root.focusSearch() }
         let toolbar = NSToolbar(identifier: "gibby.settings")
@@ -135,8 +138,21 @@ final class SettingsWindowController: NSWindowController {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Gespeicherter Rahmen (auch einer älteren Version): mindestens `minSize`, ganz im sichtbaren Bildschirmbereich.
+    func fitFrame() {
+        guard let window, let screen = window.screen ?? NSScreen.main else { return }
+        let vis = screen.visibleFrame
+        var f = window.frame
+        f.size.width = min(max(f.width, window.minSize.width), vis.width)
+        f.size.height = min(max(f.height, window.minSize.height), vis.height)
+        f.origin.x = min(max(f.minX, vis.minX), vis.maxX - f.width)
+        f.origin.y = min(max(f.minY, vis.minY), vis.maxY - f.height)
+        if f != window.frame { window.setFrame(f, display: false) }
+    }
+
     func show(page: String?) {
         if let page, !page.isEmpty { root.select(page) }
+        fitFrame()
         NSApp.activate()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)

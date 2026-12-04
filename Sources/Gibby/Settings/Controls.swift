@@ -1027,7 +1027,7 @@ final class GBackground: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         color().setFill()
-        dirtyRect.fill()
+        dirtyRect.intersection(bounds).fill() // ohne Clipping (macOS 14+) nie über die eigene Fläche hinaus
     }
 }
 

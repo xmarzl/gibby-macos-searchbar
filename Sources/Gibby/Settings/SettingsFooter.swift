@@ -71,8 +71,10 @@ final class SettingsFooterView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        // Nur die eigene Fläche: seit macOS 14 clippt NSView nicht mehr, dirtyRect kann über bounds hinausreichen
+        // (sonst übermalt die Leiste Seitenleiste und Inhalt)
         GStyle.background.setFill()
-        dirtyRect.fill()
+        dirtyRect.intersection(bounds).fill()
         GStyle.separator.setFill()
         NSRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
     }
