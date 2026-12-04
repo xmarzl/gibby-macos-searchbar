@@ -75,6 +75,8 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     private var pendingMessage: String?
     /// Entsperren (Bitwarden): sicheres Feld statt Suchfeld. `unlockBusy`: `bw unlock` läuft.
     private let secureInput = NSSecureTextField()
+    /// Logo links in der Eingabezeile (Suchfeld und Entsperrfeld); fehlt es, bleibt der Abstand wie ohne Logo.
+    private let logo = InputLogoView(logo: InputLogoView.load())
     private var unlocking: PasswordProviderID?
     private var unlockBusy = false
     /// Geheimnis wird gerade geholt: weitere Enter ignorieren.
@@ -189,6 +191,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
             rows.append(row)
             list.addSubview(row)
         }
+        content.addSubview(logo)
         content.addSubview(input)
         content.addSubview(secureInput)
         content.addSubview(status)
@@ -448,9 +451,13 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         shadowView.frame = NSRect(x: 0, y: 0, width: w + 2 * m, height: h + 2 * m)
         for v in [glass, frameView, content] as [NSView] { v.frame = body }
 
-        let fh = input.intrinsicContentSize.height
-        input.frame = NSRect(x: t.panelPadding + t.inputPaddingX, y: t.panelPadding + (t.inputHeight - fh) / 2,
-                             width: w - 2 * (t.panelPadding + t.inputPaddingX), height: fh)
+        let line = InputLayout.frames(panelWidth: Double(w), padding: Double(t.panelPadding), paddingX: Double(t.inputPaddingX),
+                                      lineHeight: Double(t.inputHeight), fieldHeight: Double(input.intrinsicContentSize.height),
+                                      iconSize: Double(t.inputIconSize), iconGap: Double(t.inputIconGap), hasIcon: logo.image != nil)
+        func rect(_ r: InputLayout.Rect) -> NSRect { NSRect(x: r.x, y: r.y, width: r.width, height: r.height) }
+        logo.frame = line.icon.map(rect) ?? .zero
+        logo.isHidden = line.icon == nil
+        input.frame = rect(line.field)
         secureInput.frame = input.frame
         updateLine.frame = NSRect(x: t.panelPadding + t.inputPaddingX, y: t.panelPadding + t.inputHeight,
                                   width: w - 2 * (t.panelPadding + t.inputPaddingX), height: noticeH)

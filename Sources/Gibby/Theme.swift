@@ -70,12 +70,16 @@ struct Theme {
     // space
     var panelPadding: CGFloat = 10
     var inputPaddingX: CGFloat = 10
+    /// Abstand zwischen Logo und Text der Eingabe.
+    var inputIconGap: CGFloat = 12
     var rowPaddingX: CGFloat = 10
     var iconGap: CGFloat = 10
     var listGap: CGFloat = 6
     // size
     var panelWidth: CGFloat = 760
     var inputHeight: CGFloat = 52
+    /// Logo links in der Eingabe (etwa 75 % der Eingabeschrift), 0 = kein Logo.
+    var inputIconSize: CGFloat = 22
     var rowHeight: CGFloat = 56
     var iconSize: CGFloat = 40
     var visibleRows: CGFloat = 9
@@ -225,6 +229,7 @@ struct Theme {
         t.panelWidth = 860
         t.inputSize = 36
         t.inputHeight = 60
+        t.inputIconSize = 28
         t.titleSize = 21
         t.subtitleSize = 15
         t.hintSize = 15
@@ -296,11 +301,13 @@ struct Theme {
             "font.status.size": \.statusSize,
             "space.panel.padding": \.panelPadding,
             "space.input.paddingX": \.inputPaddingX,
+            "space.input.iconGap": \.inputIconGap,
             "space.row.paddingX": \.rowPaddingX,
             "space.row.iconGap": \.iconGap,
             "space.list.gap": \.listGap,
             "size.panel.width": \.panelWidth,
             "size.input.height": \.inputHeight,
+            "size.input.icon": \.inputIconSize,
             "size.row.height": \.rowHeight,
             "size.row.icon": \.iconSize,
             "size.list.visibleRows": \.visibleRows,

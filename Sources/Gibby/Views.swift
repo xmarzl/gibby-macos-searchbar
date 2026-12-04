@@ -212,3 +212,29 @@ final class NoticeLineView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onClick?() }
 }
+
+/// gibby-Logo links in der Eingabezeile. Nur Deko: kein Klick, kein Fokus, kein Tooltip, für VoiceOver verborgen.
+/// Nicht umgefärbt (kein Template); skaliert aus dem großen Original, daher auch in 2x/3x scharf.
+final class InputLogoView: NSImageView {
+    /// Logo.png aus dem App-Bundle. Nur Debug-Builds (Render-Harness): Pfad aus `GIBBY_LOGO_PATH`. Fehlt es: nil.
+    static func load() -> NSImage? {
+        #if DEBUG
+        if let p = ProcessInfo.processInfo.environment["GIBBY_LOGO_PATH"], let img = NSImage(contentsOfFile: p) { return img }
+        #endif
+        return Bundle.main.image(forResource: "Logo")
+    }
+
+    init(logo: NSImage?) {
+        super.init(frame: .zero)
+        image = logo
+        imageScaling = .scaleProportionallyUpOrDown
+        isEditable = false
+        refusesFirstResponder = true
+        setAccessibilityElement(false)
+        isHidden = logo == nil
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var acceptsFirstResponder: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}

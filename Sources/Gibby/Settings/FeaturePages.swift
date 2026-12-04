@@ -186,9 +186,16 @@ final class CalculatorPage: FormPage {
         examples([
             ("15*3", S("calc.ex.basic")),
             ("(2+3)^2", "25"),
-            (kw + "sqrt(16)", S("calc.ex.advanced")),
         ])
+        // Ergebnisse rechnet die echte Engine, wie im Launcher (Selftest Phase 27 prüft die Liste).
+        examples(Self.advancedExamples.map { (kw + " " + $0, Calculator.evaluate("=" + $0)?.display ?? "") },
+                 title: S("calc.ex.advanced.title"))
     }
+
+    static let advancedExamples = [
+        "sqrt(144)", "2^10", "sin(pi/2)", "cos(dtor(60))", "log(1000)", "log2(1024)", "ln(e^2)",
+        "exp(1)", "abs(-42)", "floor(7/2)", "ceil(4.2)", "round(pi*100)/100", "rtod(pi)", "(12*7)/3 + 2^4",
+    ]
 }
 
 // MARK: System

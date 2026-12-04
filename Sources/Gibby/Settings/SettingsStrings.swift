@@ -91,7 +91,7 @@ enum SettingsStrings {
         "calc.advanced": "Erweiterter Rechner",
         "calc.advanced.hint": "Mit diesem Zeichen am Anfang gehen auch Funktionen und Konstanten (sqrt, sin, pi).",
         "calc.ex.basic": "45, Enter kopiert",
-        "calc.ex.advanced": "4",
+        "calc.ex.advanced.title": "Beispiele erweiterter Rechner",
 
         "system.commands": "Systembefehle",
         "system.confirm": "Vorher nachfragen",
@@ -518,7 +518,7 @@ enum SettingsStrings {
         "calc.advanced": "Advanced calculator",
         "calc.advanced.hint": "With this leading character, functions and constants work too (sqrt, sin, pi).",
         "calc.ex.basic": "45, Return copies",
-        "calc.ex.advanced": "4",
+        "calc.ex.advanced.title": "Advanced calculator examples",
 
         "system.commands": "System commands",
         "system.confirm": "Ask first",
