@@ -1,5 +1,6 @@
 import AppKit
 import GibbyCore
+import os
 
 /// Rahmenloses, nicht-aktivierendes Panel. Nimmt Tastatur an, ohne die App zu aktivieren.
 final class LauncherPanel: NSPanel {
@@ -87,6 +88,17 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     private var historyIndex: Int?
     private var historyItems: [String] = []
     private var historyDraft = ""
+    /// Prüfung nach dem Anzeigen (PanelHealth): Zähler je Öffnen/Schließen, damit späte Prüfungen verfallen;
+    /// `raised`: Ebene in dieser Anzeige schon erhöht; `failed`: eine Prüfung dieser Anzeige schlug fehl.
+    private var showSerial = 0
+    private var healRaised = false
+    private var healFailed = false
+    private static let panelLog = Logger(subsystem: "local.gibby", category: "panel")
+    private static let behavior: NSWindow.CollectionBehavior =
+        [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    /// Letzter Fehlschlag der Prüfung (Einstellungen > Info), Schlüssel in den Benutzer-Defaults.
+    static let lastFailureAtKey = "panelHealth.lastFailureAt"
+    static let lastFailureCauseKey = "panelHealth.lastFailureCause"
 
     init(engine: SearchEngine, theme: Theme) {
         self.engine = engine
@@ -144,7 +156,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     private func setupPanel() {
         panel.isFloatingPanel = true
         panel.level = .screenSaver
-        panel.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.collectionBehavior = Self.behavior
         panel.hidesOnDeactivate = false
         panel.isMovable = false
         panel.isOpaque = false
@@ -282,6 +294,92 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         panel.makeFirstResponder(input)
         if !query.isEmpty { complete(query) }
         animateIn()
+        scheduleHealthChecks()
+    }
+
+    // MARK: Prüfung nach dem Anzeigen
+
+    /// Nach 150 ms und 600 ms prüfen, ob die Leiste wirklich sichtbar ist; nur bei Fehlschlag eingreifen.
+    private func scheduleHealthChecks() {
+        showSerial += 1
+        healRaised = false
+        healFailed = false
+        let serial = showSerial
+        for ms in [150, 600] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
+                MainActor.assumeIsolated { self?.checkHealth(serial: serial, after: ms) }
+            }
+        }
+    }
+
+    private func checkHealth(serial: Int, after ms: Int) {
+        guard serial == showSerial else { return }   // inzwischen geschlossen oder neu geöffnet
+        let m = shadowView.margin
+        let target = targetScreen()
+        let body = panel.frame.insetBy(dx: m, dy: m)
+        let check = PanelHealth.Check(isVisible: panel.isVisible, onActiveSpace: panel.isOnActiveSpace,
+                                      occlusionVisible: panel.occlusionState.contains(.visible), body: body,
+                                      visible: target?.visibleFrame ?? body, coveredBy: coveringWindows(body),
+                                      raised: healRaised)
+        let decision = PanelHealth.decide(check)
+        let line = PanelHealth.describe(check, level: panel.level.rawValue, after: ms)
+        guard let cause = decision.cause else {
+            if healFailed { Self.panelLog.notice("panel healed \(line, privacy: .public)") }
+            return
+        }
+        healFailed = true
+        Self.panelLog.error("panel check failed cause=\(cause.rawValue, privacy: .public) \(line, privacy: .public)")
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastFailureAtKey)
+        UserDefaults.standard.set(cause.rawValue, forKey: Self.lastFailureCauseKey)
+        for step in decision.steps {
+            switch step {
+            case .fixFrame(let r):
+                // Anker mitziehen, damit spätere Größenänderungen (Treffer) dort bleiben
+                anchor = NSPoint(x: r.midX, y: r.maxY)
+                panel.setFrame(r.insetBy(dx: -m, dy: -m), display: true)
+                Self.panelLog.notice("panel step frame \(Int(r.minX), privacy: .public),\(Int(r.minY), privacy: .public),\(Int(r.width), privacy: .public),\(Int(r.height), privacy: .public)")
+            case .raiseLevel:
+                healRaised = true
+                panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.assistiveTechHighWindow)))
+                // Auf den aktiven Space holen (die Leiste kann an einem Vollbild-Space hängen), dann wieder auf allen Spaces
+                panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
+                panel.orderFrontRegardless()
+                panel.makeKey()
+                panel.collectionBehavior = Self.behavior
+                Self.panelLog.notice("panel step raise level=\(self.panel.level.rawValue, privacy: .public) space=\(self.panel.isOnActiveSpace ? 1 : 0, privacy: .public)")
+            case .activate:
+                NSApp.activate(ignoringOtherApps: true)
+                panel.makeKeyAndOrderFront(nil)
+                panel.makeFirstResponder(unlocking == nil ? input : secureInput)
+                Self.panelLog.notice("panel step activate space=\(self.panel.isOnActiveSpace ? 1 : 0, privacy: .public)")
+            }
+        }
+    }
+
+    /// Bildschirm der Leiste: der mit dem Anker (beim Öffnen von der Maus gewählt), sonst Maus, sonst Hauptbildschirm.
+    private func targetScreen() -> NSScreen? {
+        let screens = NSScreen.screens, frames = screens.map(\.frame)
+        let i = PanelHealth.screenIndex(containing: anchor, frames: frames)
+            ?? PanelHealth.screenIndex(containing: NSEvent.mouseLocation, frames: frames)
+        return i.map { screens[$0] } ?? NSScreen.main
+    }
+
+    /// Fremde Fenster gleicher Ebene, die vor der Leiste stehen und sie schneiden (CGWindowList, ohne Bildschirmaufnahme-Recht).
+    private func coveringWindows(_ body: NSRect) -> Int {
+        guard panel.windowNumber > 0,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(panel.windowNumber))
+                as? [[String: Any]] else { return 0 }
+        let above = list.map { w -> PanelHealth.WindowInfo in
+            let b = w[kCGWindowBounds as String] as? [String: Any] ?? [:]
+            func d(_ k: String) -> Double { (b[k] as? NSNumber)?.doubleValue ?? 0 }
+            return PanelHealth.WindowInfo(pid: (w[kCGWindowOwnerPID as String] as? NSNumber)?.intValue ?? 0,
+                                          layer: (w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0,
+                                          bounds: CGRect(x: d("X"), y: d("Y"), width: d("Width"), height: d("Height")),
+                                          alpha: (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1)
+        }
+        let primary = NSScreen.screens.first?.frame.height ?? 0
+        return PanelHealth.covering(above, panel: PanelHealth.cgRect(body, primaryHeight: primary),
+                                    layer: panel.level.rawValue, ownPID: Int(ProcessInfo.processInfo.processIdentifier))
     }
 
     /// Einblenden: Fade, dazu leichtes Scale (nicht bei „Bewegung reduzieren“).
@@ -309,6 +407,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         let prev = previousApp
         previousApp = nil
         selectedText = nil
+        showSerial += 1   // ausstehende Prüfungen verfallen
         secureInput.stringValue = ""
         guard panel.isVisible else { return }
         searchToken?.cancel()

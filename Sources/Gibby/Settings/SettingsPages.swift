@@ -581,6 +581,16 @@ final class ConfirmControl: NSStackView {
 final class InfoPage: FormPage {
     static let repository = URL(string: "https://github.com/xmarzl/gibby-macos-searchbar")!
 
+    /// „Zeit: Ursache“ des letzten Fehlschlags der Anzeige-Prüfung, nil ohne Fehlschlag.
+    static func lastShowFailure() -> String? {
+        let d = UserDefaults.standard
+        guard let cause = d.string(forKey: LauncherController.lastFailureCauseKey),
+              PanelHealth.Problem(rawValue: cause) != nil else { return nil }
+        let at = Date(timeIntervalSince1970: d.double(forKey: LauncherController.lastFailureAtKey))
+        let time = DateFormatter.localizedString(from: at, dateStyle: .short, timeStyle: .short)
+        return S("info.lastShow.value", ["time": time, "cause": S("info.lastShow." + cause)])
+    }
+
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"
     }
@@ -600,6 +610,12 @@ final class InfoPage: FormPage {
         row(S("info.source"), binder.button("GitHub", symbol: "arrow.up.right") { NSWorkspace.shared.open(Self.repository) },
             icon: SettingsStyle.badge("chevron.left.forwardslash.chevron.right", .systemGray, size: 22),
             hint: S("info.source.hint"), terms: "Repository GitHub " + S("info.version") + " " + version)
+        // Nur nach einem Fehlschlag der Prüfung beim Öffnen der Suchleiste (Zeitpunkt und kurze Ursache)
+        if let last = Self.lastShowFailure() {
+            row(S("info.lastShow"), SettingsStyle.label(last, size: 12, color: GStyle.secondary),
+                icon: SettingsStyle.badge("eye.trianglebadge.exclamationmark", .systemOrange, size: 22),
+                hint: S("info.lastShow.hint"), terms: "Suchleiste Panel Anzeige sichtbar visible")
+        }
 
         // Alle Rechte, auch die optionaler Funktionen. Anzeigen fragt nie nach; nur „Erlauben“ löst etwas aus.
         section(S("info.permissions"))
