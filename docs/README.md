@@ -143,6 +143,14 @@ Eigener macOS-Launcher. Suchleiste per Hotkey steuert den Mac.
   - Erweitert > Lernen: Schalter „Suchverlauf“ (an) und „Verlauf löschen“. Lernen aus = kein Verlauf.
   - Ohne Verlauf wirkt `↑` wie bisher.
 
+## Umgesetzt: Beim Anmelden starten (P52)
+
+- Einrichtungsassistent: Karte „Beim Anmelden starten“ über den Rechten (Schalter links, Untertitel), wirkt sofort.
+  - Einmalig beim allerersten Start nach der Installation (Schalter an) bzw. beim ersten Start nach dem Update (Schalter auf dem gespeicherten Wert), unabhängig von „Dieses Fenster nicht mehr anzeigen“. Merker `setupFirstRunDone` in UserDefaults; danach nur bei fehlendem Recht.
+- Info: Abschnitt „Start“ mit demselben Schalter wie unter Allgemein (alle über `launchAtLogin`) und Statuszeile aus `SMAppService.mainApp.status`: Aktiv, Aus, Freigabe nötig (Knopf „Anmeldeobjekte öffnen“), Nicht gefunden, Fehlgeschlagen.
+- Fehler beim Registrieren: Statuszeile der Suchleiste, Info-Zeile und Systemprotokoll (Subsystem `local.gibby`, Kategorie `login`).
+- Nach einem Selbst-Update bleibt der Pfad gleich; fehlt die Registrierung, holt der Start sie nach.
+
 ## Sicherheit
 
 - Signatur mit Hardened Runtime, Entitlements nur Apple Events und Kontakte (`Resources/gibby.entitlements`), Prüfung mit `scripts/check-signing.sh`.

@@ -1,8 +1,9 @@
 import AppKit
 import GibbyCore
 
-/// Einrichtungsassistent: zeigt fehlende Systemrechte und führt zur Freigabe.
-/// Beim Start immer, wenn ein Recht fehlt, außer der Nutzer hat „Dieses Fenster nicht mehr anzeigen“ gewählt.
+/// Einrichtungsassistent: fragt nach „Beim Anmelden starten“, zeigt fehlende Systemrechte und führt zur Freigabe.
+/// Beim Start einmalig nach der Installation (bzw. nach dem Update mit der Autostart-Frage), danach immer, wenn ein
+/// Recht fehlt, außer der Nutzer hat „Dieses Fenster nicht mehr anzeigen“ gewählt (`SetupLaunch.reason`).
 /// Öffnen von überall: `NotificationCenter.default.post(name: SetupAssistant.openRequest, object: nil)`.
 @MainActor
 final class SetupAssistant: NSObject, NSWindowDelegate {
@@ -23,8 +24,8 @@ final class SetupAssistant: NSObject, NSWindowDelegate {
     private var shown = ""
     private static var rowsKey: String { Permission.active.map { $0.rawValue + $0.purpose }.joined(separator: "\u{1}") }
 
-    /// Einmal beim App-Start: Observer anlegen, bei Bedarf anzeigen.
-    func start() {
+    /// Einmal beim App-Start: Observer anlegen, bei Bedarf anzeigen. `configExisted`: config.json lag vor diesem Start da.
+    func start(configExisted: Bool) {
         let center = NotificationCenter.default
         center.addObserver(forName: Self.openRequest, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.show() }
@@ -40,16 +41,30 @@ final class SetupAssistant: NSObject, NSWindowDelegate {
         // Kontakte oder Musik an/aus: andere Zeilen
         center.addObserver(forName: ConfigStore.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.view?.syncLogin()
                 guard let self, self.shown != Self.rowsKey else { return }
                 self.rebuild()
                 self.check()
             }
         }
         UserDefaults.standard.removeObject(forKey: "setupAssistantClosedVersion")   // Altlast 0.5.0
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: SetupLaunch.firstRunKey) {
+            // Einmalig: Frage zum Autostart (Schalter wirkt sofort), unabhängig von den Rechten
+            let reason = SetupLaunch.reason(firstRunDone: false, configExisted: configExisted, missingRequired: false,
+                                            suppressed: Self.suppressed)
+            defaults.set(true, forKey: SetupLaunch.firstRunKey)
+            let current = LaunchAtLogin.isOn(ConfigStore.shared.config)
+            let on = SetupLaunch.loginDefault(reason, current: current)
+            if on != current { ConfigStore.shared.update { LaunchAtLogin.set(on, in: &$0) } }
+            show()
+            return
+        }
         guard !Self.suppressed else { return }
         DispatchQueue.global(qos: .utility).async {
             let missing = Permission.snapshot().contains { !$0.key.isOptional && !$0.value }
-            guard missing else { return }
+            guard SetupLaunch.reason(firstRunDone: true, configExisted: true, missingRequired: missing, suppressed: false) != nil
+            else { return }
             DispatchQueue.main.async { MainActor.assumeIsolated { SetupAssistant.shared.show() } }
         }
     }
@@ -92,6 +107,7 @@ final class SetupAssistant: NSObject, NSWindowDelegate {
         v.onLater = { [weak window] in window?.performClose(nil) }
         v.onDone = { [weak window] in window?.performClose(nil) }
         v.onSuppress = { Self.suppressed = $0 }
+        v.onLogin = { on in ConfigStore.shared.update { LaunchAtLogin.set(on, in: &$0) } }
         view = v
         let root = SetupView.background()
         root.addSubview(v)
@@ -160,7 +176,8 @@ private final class SetupWindow: NSWindow {
 
 // MARK: Ansicht
 
-/// Inhalt des Assistenten: Kopf (Logo, Begrüßung), eine Karte mit je einer Zeile pro Recht, unten „Später“ und „Fertig“.
+/// Inhalt des Assistenten: Kopf (Logo, Begrüßung), Karte „Beim Anmelden starten“, eine Karte mit je einer Zeile pro Recht,
+/// unten „Später“ und „Fertig“.
 @MainActor
 final class SetupView: NSView {
     static let width: CGFloat = 520
@@ -169,9 +186,11 @@ final class SetupView: NSView {
     var onLater: () -> Void = {}
     var onDone: () -> Void = {}
     var onSuppress: (Bool) -> Void = { _ in }
+    var onLogin: (Bool) -> Void = { _ in }
     private(set) var states: [Permission: Bool]
     private var rows: [Permission: PermissionRow] = [:]
     private let done = GButton(L10n.t("app.setup.done"), style: .primary)
+    private let login = LoginRow()
 
     init(logo: NSImage, states: [Permission: Bool]) {
         self.states = states
@@ -193,6 +212,14 @@ final class SetupView: NSView {
         intro.textColor = GStyle.secondary
         intro.alignment = .center
         intro.preferredMaxLayoutWidth = Self.width - 120
+
+        // Autostart: eigene Karte über den Rechten, gleicher Wert wie unter Allgemein und Info
+        let start = SetupCard()
+        login.toggle.onAction = { [weak self] in
+            guard let self else { return }
+            self.onLogin(self.login.toggle.isOn)
+        }
+        start.add(login)
 
         let card = SetupCard()
         for p in Permission.active {
@@ -222,7 +249,7 @@ final class SetupView: NSView {
         suppressRow.translatesAutoresizingMaskIntoConstraints = false
         addSubview(suppressRow)
 
-        for v in [logoView, title, intro, card, footer] as [NSView] {
+        for v in [logoView, title, intro, start, card, footer] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
@@ -238,7 +265,10 @@ final class SetupView: NSView {
             intro.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 6),
             intro.centerXAnchor.constraint(equalTo: centerXAnchor),
             intro.widthAnchor.constraint(lessThanOrEqualToConstant: Self.width - 120),
-            card.topAnchor.constraint(equalTo: intro.bottomAnchor, constant: 24),
+            start.topAnchor.constraint(equalTo: intro.bottomAnchor, constant: 24),
+            start.leadingAnchor.constraint(equalTo: leadingAnchor, constant: side),
+            start.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -side),
+            card.topAnchor.constraint(equalTo: start.bottomAnchor, constant: 12),
             card.leadingAnchor.constraint(equalTo: leadingAnchor, constant: side),
             card.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -side),
             footer.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 20),
@@ -251,6 +281,11 @@ final class SetupView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Schalter auf den gespeicherten Wert (nach Änderung unter Allgemein oder Info).
+    func syncLogin() {
+        login.toggle.isOn = LaunchAtLogin.isOn(ConfigStore.shared.config)
+    }
 
     func update(_ new: [Permission: Bool], animated: Bool = true) {
         states = new
@@ -332,6 +367,47 @@ private final class SetupCard: NSView {
             NSRect(x: PermissionRow.textInset, y: y - 0.25, width: bounds.width - PermissionRow.textInset - 1, height: 0.5).fill()
         }
     }
+}
+
+/// Zeile „Beim Anmelden starten“: Schalter links (wie überall in gibby), Name und Zweck daneben.
+private final class LoginRow: NSView {
+    let toggle = GSwitch(LaunchAtLogin.isOn(ConfigStore.shared.config))
+
+    init() {
+        super.init(frame: .zero)
+        let name = NSTextField(labelWithString: L10n.t("app.setup.login.name"))
+        name.font = .systemFont(ofSize: 13, weight: .semibold)
+        name.textColor = GStyle.text
+        let purpose = NSTextField(wrappingLabelWithString: L10n.t("app.setup.login.purpose"))
+        purpose.font = .systemFont(ofSize: 12)
+        purpose.textColor = GStyle.secondary
+        purpose.preferredMaxLayoutWidth = Self.textWidth
+        let text = NSStackView(views: [name, purpose])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 2
+        text.setAccessibilityElement(false)
+        toggle.setAccessibilityLabel(L10n.t("app.setup.login.name"))
+        toggle.setAccessibilityHelp(L10n.t("app.setup.login.purpose"))
+        for v in [toggle, text] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 58),
+            toggle.centerXAnchor.constraint(equalTo: leadingAnchor, constant: 14 + PermissionRow.iconSize / 2),
+            toggle.centerYAnchor.constraint(equalTo: centerYAnchor),
+            text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: PermissionRow.textInset),
+            text.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 10),
+            text.centerYAnchor.constraint(equalTo: centerYAnchor),
+            text.widthAnchor.constraint(equalToConstant: Self.textWidth),
+        ])
+    }
+
+    /// Ohne Statusspalte: Text bis zum rechten Rand der Karte.
+    static let textWidth: CGFloat = SetupView.width - 56 - PermissionRow.textInset - 12
+
+    required init?(coder: NSCoder) { fatalError() }
 }
 
 /// Eine Zeile: Icon, Name, Zweck, rechts „Erlauben“ oder Haken mit „Erteilt“ (Form und Wort, nicht nur Farbe).

@@ -11,7 +11,7 @@ Press <kbd>⌥</kbd> <kbd>Space</kbd>, type, hit <kbd>Return</kbd>.
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](#install)
 [![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)](Package.swift)
-[![Version 0.14.1](https://img.shields.io/badge/version-0.14.1-2ea44f)](releases/0.14.1)
+[![Version 0.14.2](https://img.shields.io/badge/version-0.14.2-2ea44f)](releases/0.14.2)
 [![License: PolyForm Noncommercial / Internal Use](https://img.shields.io/badge/license-PolyForm%20Noncommercial%20%2F%20Internal%20Use-blue)](LICENSE.md)
 
 [See it in action](#see-it-in-action) · [Features](#features) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Settings](#settings) · [Privacy](#privacy) · [Security](#security) · [Build](#build-from-source)
@@ -285,14 +285,15 @@ All system commands: `screensaver`, `trash`, `emptytrash`, `logout`, `sleep`, `s
 
 ### Download
 
-1. Get the latest zip from [`releases/0.14.1/`](releases/0.14.1): `gibby-0.14.1.zip` and `gibby-0.14.1.zip.sha256`.
-2. Optional: check it with `shasum -a 256 -c gibby-0.14.1.zip.sha256`.
+1. Get the latest zip from [`releases/0.14.2/`](releases/0.14.2): `gibby-0.14.2.zip` and `gibby-0.14.2.zip.sha256`.
+2. Optional: check it with `shasum -a 256 -c gibby-0.14.2.zip.sha256`.
 3. Unzip and move `gibby.app` to `~/Applications` (or any folder you can write to, so gibby can update itself).
 4. Open it. gibby is not notarized: if macOS refuses to open it, allow it under System Settings > Privacy & Security.
+5. The setup assistant asks whether gibby should start at login (on by default, you can turn it off).
 
 ### Setup assistant
 
-On first launch gibby shows which permissions are missing and takes you to the right place in System Settings. Full Disk Access finds all files and mails, Accessibility locks the Mac and pastes, Automation empties the trash, logs out and restarts, Music is optional. You can reopen the assistant from the menu bar icon or from Settings > About.
+On first launch (once after installing, and once after updating from an older version) gibby asks whether it should start at login and shows which permissions are missing, taking you to the right place in System Settings. After that it only appears when a permission is missing. Full Disk Access finds all files and mails, Accessibility locks the Mac and pastes, Automation empties the trash, logs out and restarts, Music is optional. Start at login takes effect right away; the same switch is under Settings > General and Settings > About, where the status line shows Active, Off, Not found or that approval is needed in System Settings > General > Login Items (with a button to open it). You can reopen the assistant from the menu bar icon or from Settings > About.
 
 <div align="center">
 

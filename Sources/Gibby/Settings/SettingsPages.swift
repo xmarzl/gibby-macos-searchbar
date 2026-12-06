@@ -20,7 +20,7 @@ final class GeneralPage: FormPage {
         row(S("general.hotkey"), HotKeyRecorder(binder), icon: SettingsStyle.badge("command", .systemGray, size: 22),
             hint: S("general.hotkey.hint"), terms: "Hotkey Shortcut")
         row(S("general.login"), binder.toggle(\.launchAtLogin),
-            icon: SettingsStyle.badge("power", .systemGreen, size: 22), hint: S("general.login.hint"), terms: "Login Autostart")
+            icon: SettingsStyle.badge("power", .systemGreen, size: 22), hint: S("general.login.hint"), terms: "Login Autostart Anmeldeobjekte Login Items")
         row(S("general.updates"), binder.toggle(\.checkUpdates),
             icon: SettingsStyle.badge("arrow.triangle.2.circlepath", .systemBlue, size: 22),
             hint: S("general.updates.hint"), terms: "Update Version")
@@ -617,6 +617,15 @@ final class InfoPage: FormPage {
                 hint: S("info.lastShow.hint"), terms: "Suchleiste Panel Anzeige sichtbar visible")
         }
 
+        // Gleicher Schalter wie unter Allgemein (beide über config.launchAtLogin), darunter der Zustand laut macOS
+        section(S("general.start"))
+        row(S("info.login"), binder.toggle(\.launchAtLogin),
+            icon: SettingsStyle.badge("power", .systemGreen, size: 22), hint: S("general.login.hint"),
+            terms: "Login Autostart Anmeldeobjekte Login Items")
+        row(S("info.login.status"), loginStatus(),
+            icon: SettingsStyle.badge("person.crop.circle.badge.checkmark", .systemGray, size: 22),
+            hint: S("info.login.status.hint"), terms: "Login Autostart Anmeldeobjekte Login Items")
+
         // Alle Rechte, auch die optionaler Funktionen. Anzeigen fragt nie nach; nur „Erlauben“ löst etwas aus.
         section(S("info.permissions"))
         for p in Permission.allCases {
@@ -632,6 +641,9 @@ final class InfoPage: FormPage {
         NotificationCenter.default.removeObserver(self, name: Updater.statusDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(statusChanged),
                                                name: Updater.statusDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: LoginItem.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(statusChanged),
+                                               name: LoginItem.didChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
                                                name: NSWindow.didBecomeKeyNotification, object: nil)
@@ -670,6 +682,35 @@ final class InfoPage: FormPage {
                 }
             }
         }
+    }
+
+    /// Zustand des Anmeldeobjekts mit Symbol und Wort; bei nötiger Freigabe Knopf zu den Anmeldeobjekten.
+    private func loginStatus() -> NSView {
+        let icon = SettingsStyle.imageView(nil, size: 16)
+        let label = SettingsStyle.label("", color: GStyle.secondary)
+        // Freigabe-Text ist lang: umbrechen statt abschneiden
+        label.maximumNumberOfLines = 3
+        label.lineBreakMode = .byWordWrapping
+        label.cell?.wraps = true
+        label.preferredMaxLayoutWidth = 190
+        label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        let open = binder.button(S("info.login.open")) { NSWorkspace.shared.open(LoginItem.settingsURL) }
+        binder.bind { [weak icon, weak label, weak open] in
+            let error = LoginItem.lastError
+            let line = LaunchAtLogin.line(LoginItem.status(), error: error)
+            let symbol = line.ok ? "checkmark.circle.fill" : line.key == "info.login.off" ? "minus.circle.fill"
+                : "exclamationmark.circle.fill"
+            icon?.image = SettingsStyle.symbol(symbol, size: 14, weight: .semibold)
+            icon?.contentTintColor = line.ok ? GStyle.on : line.key == "info.login.off" ? GStyle.secondary : .systemOrange
+            label?.stringValue = S(line.key, ["error": error ?? ""])
+            label?.toolTip = label?.stringValue
+            open?.isHidden = !line.approval
+        }
+        let stack = NSStackView(views: [icon, label, open])
+        stack.spacing = 6
+        stack.alignment = .centerY
+        stack.setCustomSpacing(12, after: label)
+        return stack
     }
 
     /// Status mit Symbol und Wort (nicht nur Farbe), bei fehlendem Recht „Erlauben“ wie im Assistenten.

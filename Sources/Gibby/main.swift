@@ -1,7 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
 import Quartz
-import ServiceManagement
 import GibbyCore
 
 @MainActor
@@ -11,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Vor allem anderen: lag config.json schon da (Bestandsnutzer)? Später schreibt der Start sie selbst.
+        let configExisted = FileManager.default.fileExists(atPath: ConfigStore.shared.url.path)
         AppText.register()
         SettingsWindowController.engine = engine
         L10n.set(language: ConfigStore.shared.config.language)
@@ -57,10 +58,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lastTheme = ConfigStore.shared.config.theme
         lastLanguage = ConfigStore.shared.config.language
         refreshProblems(openPanel: true)
-        SetupAssistant.shared.start()
         NotificationCenter.default.addObserver(forName: ConfigStore.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.configChanged() }
         }
+        // Nach dem Config-Observer: der Schalter im Assistenten wirkt sofort (auch beim ersten Start)
+        SetupAssistant.shared.start(configExisted: configExisted)
         // „Kontrast erhöhen“ des Systems geändert: Design neu (Suchleiste und Einstellungen)
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -202,18 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func applyLogin(_ on: Bool, silent: Bool) {
-        let service = SMAppService.mainApp
-        loginProblems = []
-        do {
-            if on {
-                if service.status != .enabled { try service.register() }
-                if service.status == .requiresApproval { loginProblems = [L10n.t("app.login.approval")] }
-            } else if service.status == .enabled || service.status == .requiresApproval {
-                try service.unregister()
-            }
-        } catch {
-            if !silent || on { loginProblems = [L10n.t("app.login.failed", ["error": error.localizedDescription])] }
-        }
+        loginProblems = LoginItem.apply(on, silent: silent)
     }
 
     /// Statuszeile und Menü-Icon aus allen aktuellen Problemen neu aufbauen.
