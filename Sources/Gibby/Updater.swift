@@ -5,12 +5,15 @@ import Security
 
 /// Selbst-Update: prüft VERSION im Repo, lädt das Zip, prüft SHA-256 und die Signatur gegen Identifier und Zertifikat
 /// der laufenden App (`UpdatePolicy`), ersetzt die App, startet neu. Ad-hoc signiert: nur Hinweis, kein Update.
+/// Installiert wird erst nach Zustimmung des Nutzers (`approve()`: Suchleiste, Einstellungen, Menü), außer der Schalter
+/// `autoInstallUpdates` ist an. Unbestätigte Bundles werden nach `UpdatePolicy.pendingLifetime` verworfen.
 /// Bei jedem Fehler bleibt die alte Version unverändert; `status` meldet es (`GibbyUpdateStatusDidChange`).
 @MainActor
 final class Updater {
     enum Status: Equatable, Sendable {
         case unknown, checking, upToDate
         case available(String)   // neue Version
+        case ready(String)       // geladen und geprüft, wartet auf Zustimmung
         case failed(String)      // Grund
     }
 
@@ -25,8 +28,9 @@ final class Updater {
     weak var launcher: LauncherController?
     private var timer: Timer?
     private var busy = false
-    private var staged: (version: String, app: URL)?
+    private var staged: (pending: UpdatePolicy.Pending, app: URL)?
     private var installTimer: Timer?
+    private var discardTimer: Timer?
 
     private init() {}
 
@@ -35,45 +39,111 @@ final class Updater {
         timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check(force: false) }
         }
+        // Schalter „Updates ohne Nachfrage installieren“ geändert: Hinweis und Status neu bewerten
+        NotificationCenter.default.addObserver(forName: ConfigStore.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.advance() }
+        }
     }
 
     /// Manuelle Prüfung (Einstellungen), auch wenn automatische Prüfung aus ist.
     func checkNow() { check(force: true) }
 
-    /// Panel ist zu: fertig geladenes Update `UpdatePolicy.installDelay` später einspielen, wenn die Leiste dann noch zu
-    /// ist und nichts läuft (Einfügen, Workflow, Passwortabruf, Geheimnis in der Zwischenablage). Sonst erneut warten.
+    /// Version des geladenen Updates, das auf Zustimmung wartet (nil = keins).
+    var readyVersion: String? {
+        if case .ready(let v) = status { v } else { nil }
+    }
+
+    /// Zustimmung des Nutzers (Return in der Suchleiste, „Jetzt installieren“, Menü): das wartende Update wird wie bisher
+    /// nach dem Schließen der Leiste eingespielt. Nur im Speicher, nie in der Config.
+    func approve() {
+        guard var s = staged, readyVersion == s.pending.version else { return }
+        s.pending.approved = true
+        staged = s
+        advance()
+        panelDidClose()
+    }
+
+    /// Panel ist zu: Update mit Zustimmung (oder bei eingeschaltetem Schalter) `UpdatePolicy.installDelay` später einspielen,
+    /// wenn die Leiste dann noch zu ist und nichts läuft (Einfügen, Workflow, Passwortabruf, Geheimnis in der Zwischenablage).
+    /// Sonst erneut warten.
     func panelDidClose() {
-        guard staged != nil else { return }
+        guard mayStart() else { return }
         installTimer?.invalidate()
         installTimer = Timer.scheduledTimer(withTimeInterval: UpdatePolicy.installDelay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let staged = self.staged, self.launcher?.isOpen != true else { return }
+                guard let self, self.mayStart(), let staged = self.staged, self.launcher?.isOpen != true else { return }
                 let busy = self.launcher?.isBusy == true || SecretPasteboard.isHolding
                 guard UpdatePolicy.mayInstall(panelOpen: false, busy: busy) else { self.panelDidClose(); return }
-                self.install(staged.app, version: staged.version)
+                self.install(staged.app, version: staged.pending.version)
             }
         }
     }
 
+    /// Darf das wartende Update eingespielt werden (Zustimmung oder Schalter an)?
+    private func mayStart() -> Bool {
+        guard let s = staged else { return false }
+        return UpdatePolicy.step(s.pending, autoInstall: ConfigStore.shared.config.autoInstallUpdates, now: Date()) == .install
+    }
+
+    /// Status zum wartenden Update: bereit (Nachfrage), verfügbar (wird eingespielt) oder verworfen.
+    private func advance() {
+        guard let s = staged else { return }
+        let v = s.pending.version
+        switch UpdatePolicy.step(s.pending, autoInstall: ConfigStore.shared.config.autoInstallUpdates, now: Date()) {
+        case .install: status = .available(v)
+        case .ask: status = .ready(v)
+        case .discard:
+            discard()
+            status = .available(v)
+        }
+    }
+
+    /// Nach `UpdatePolicy.pendingLifetime` neu bewerten: ohne Zustimmung (und Schalter aus) wird das Bundle verworfen.
+    private func scheduleDiscard() {
+        discardTimer?.invalidate()
+        discardTimer = Timer.scheduledTimer(withTimeInterval: UpdatePolicy.pendingLifetime, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.advance() }
+        }
+    }
+
+    /// Beenden: ein noch wartendes Bundle nicht im temporären Ordner liegen lassen.
+    func discardPending() { discard() }
+
+    /// Bundle im Arbeitsordner löschen (zu lange unbestätigt oder von einer neueren Version ersetzt).
+    private func discard() {
+        guard let s = staged else { return }
+        staged = nil
+        installTimer?.invalidate()
+        discardTimer?.invalidate()
+        try? FileManager.default.removeItem(at: s.app.deletingLastPathComponent().deletingLastPathComponent())
+    }
+
     private func check(force: Bool) {
-        guard !busy, staged == nil, force || ConfigStore.shared.config.checkUpdates else { return }
+        guard !busy, staged?.pending.approved != true, force || ConfigStore.shared.config.checkUpdates else { return }
         busy = true
-        status = .checking
+        if staged == nil { status = .checking }
         Task {
             defer { busy = false }
             let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
             do {
                 let text = try await Self.fetch("VERSION")
                 let latest = String(decoding: text, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard Self.isValid(latest), Self.isNewer(latest, than: current) else { status = .upToDate; return }
+                guard Self.isValid(latest), Self.isNewer(latest, than: current) else { discard(); status = .upToDate; return }
+                // Gleiche Version wartet schon: nur neu bewerten (verwirft nach Ablauf); neuere ersetzt die wartende
+                guard UpdatePolicy.shouldLoad(latest, pending: staged?.pending) else { advance(); return }
+                discard()
                 status = .available(latest)
                 // Ohne stabile Signatur (ad-hoc) kein automatisches Update, nur der Hinweis
                 guard let requirement = Self.ownRequirement() else { return }
+                // Erst nach bestandener Prüfung (Prüfsumme, Zip, Signatur) wartet das Bundle und wird angeboten
                 let app = try await Self.download(latest, requirement: requirement)
-                staged = (latest, app)
+                staged = (UpdatePolicy.Pending(version: latest, loadedAt: Date()), app)
+                scheduleDiscard()
+                advance()
                 panelDidClose()
             } catch {
-                status = .failed(error.localizedDescription)
+                // Wartet schon ein geprüftes Update (Prüfung nur kurz gescheitert), bleibt dessen Hinweis
+                if staged == nil { status = .failed(error.localizedDescription) } else { advance() }
             }
         }
     }
@@ -174,6 +244,7 @@ final class Updater {
     private func install(_ new: URL, version: String) {
         let dest = Bundle.main.bundleURL
         staged = nil
+        discardTimer?.invalidate()
         // Arbeitsverzeichnis (…/gibby-update-*/x/gibby.app) danach immer löschen
         defer { try? FileManager.default.removeItem(at: new.deletingLastPathComponent().deletingLastPathComponent()) }
         guard dest.pathExtension == "app", FileManager.default.isWritableFile(atPath: dest.deletingLastPathComponent().path) else {
@@ -204,12 +275,5 @@ final class Updater {
         !v.isEmpty && v.allSatisfy { $0.isNumber || $0 == "." } && !v.hasPrefix(".") && !v.hasSuffix(".")
     }
 
-    nonisolated static func isNewer(_ a: String, than b: String) -> Bool {
-        let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
-        for i in 0..<max(x.count, y.count) {
-            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
-            if l != r { return l > r }
-        }
-        return false
-    }
+    nonisolated static func isNewer(_ a: String, than b: String) -> Bool { UpdatePolicy.isNewer(a, than: b) }
 }

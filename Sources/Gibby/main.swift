@@ -77,6 +77,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: L10n.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshProblems(openPanel: false) }
         }
+        // Menü: Eintrag „Update X installieren“, solange ein Update auf Zustimmung wartet
+        NotificationCenter.default.addObserver(forName: Updater.statusDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { guard let self else { return }; self.setupStatusItem(spec: self.currentSpec, problems: self.menuProblems) }
+        }
     }
 
     /// Einmalig: Schlüsselbund-Einträge des entfernten SSH-Passwortspeichers löschen (ohne sie zu lesen, ohne Anzeige).
@@ -136,6 +140,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastLanguage = ""
     private var lastPasswords = PasswordsConfig()
     private var lastStoreProblems: [String] = []
+    /// Zuletzt im Menü gezeigte Probleme (Menü wird bei Update-Status neu aufgebaut).
+    private var menuProblems: [String] = []
 
     private func configChanged() {
         let c = ConfigStore.shared.config
@@ -211,6 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refreshProblems(openPanel: Bool) {
         lastStoreProblems = ConfigStore.shared.problems
         let problems = configProblems + hotkeyProblems + clipProblems + loginProblems + lastStoreProblems
+        menuProblems = problems
         setupStatusItem(spec: currentSpec, problems: problems)
         guard let launcher else { return }
         if problems.isEmpty { launcher.setStatusLine(nil); return }
@@ -228,6 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         engine.flush()
         engine.clipboard.flush()
         engine.history.flush()
+        Updater.shared.discardPending()
     }
 
     /// Unsichtbares Hauptmenü, damit Cmd+X/C/V/A/Z im Suchfeld greifen (Accessory-App zeigt keine Menüleiste).
@@ -263,6 +271,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let open = NSMenuItem(title: L10n.t("app.menu.open", ["hotkey": spec.display]), action: #selector(openLauncher), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
+        if let v = Updater.shared.readyVersion {
+            let update = NSMenuItem(title: L10n.t("app.menu.installUpdate", ["version": v]), action: #selector(installUpdate),
+                                    keyEquivalent: "")
+            update.target = self
+            menu.addItem(update)
+        }
         menu.addItem(.separator())
         let setup = NSMenuItem(title: L10n.t("app.menu.setup"), action: #selector(openSetup), keyEquivalent: "")
         setup.target = self
@@ -283,6 +297,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openLauncher() { launcher?.show() }
 
     @objc private func openSetup() { SetupAssistant.shared.show() }
+
+    @objc private func installUpdate() { Updater.shared.approve() }
 
     // Quick Look (Universal Actions): der App-Delegate steht in der Responder-Kette und steuert das Panel.
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }

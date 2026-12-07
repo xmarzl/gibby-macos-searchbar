@@ -9,6 +9,7 @@ enum AppText {
     static let table: [String: [String: String]] = [
         "de": [
             "app.launcher.update": "Neues Update verfügbar",
+            "app.launcher.updateReady": "Update {version} ist bereit – Return installiert, Esc später",
             "app.launcher.confirm": "{title}: Enter zum Bestätigen",
             "app.action.openFailed": "Öffnen fehlgeschlagen",
             "app.action.invalidURL": "Adresse ungültig",
@@ -23,6 +24,7 @@ enum AppText {
             "app.menu.settings": "Einstellungen…",
             "app.menu.quit": "Beenden",
             "app.menu.setup": "Einrichtungsassistent…",
+            "app.menu.installUpdate": "Update {version} installieren",
             "app.setup.window": "Einrichtungsassistent",
             "app.setup.title": "Hi, ich bin Gibby",
             "app.setup.intro": "Mir fehlen noch einige Berechtigungen, um vollständig auf deinem Computer zu interagieren.",
@@ -76,6 +78,7 @@ enum AppText {
         ],
         "en": [
             "app.launcher.update": "New update available",
+            "app.launcher.updateReady": "Update {version} is ready – Return installs, Esc later",
             "app.launcher.confirm": "{title}: press Return to confirm",
             "app.action.openFailed": "Could not open",
             "app.action.invalidURL": "Invalid address",
@@ -90,6 +93,7 @@ enum AppText {
             "app.menu.settings": "Settings…",
             "app.menu.quit": "Quit",
             "app.menu.setup": "Setup Assistant…",
+            "app.menu.installUpdate": "Install update {version}",
             "app.setup.window": "Setup Assistant",
             "app.setup.title": "Hi, I'm Gibby",
             "app.setup.intro": "I still need a few permissions to fully interact with your computer.",

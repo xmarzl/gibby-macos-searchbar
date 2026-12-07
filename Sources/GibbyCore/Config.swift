@@ -5,6 +5,8 @@ public struct GibbyConfig: Codable, Sendable, Hashable {
     public var hotkey = "option+space"
     public var launchAtLogin = false
     public var checkUpdates = true
+    /// Geladene Updates ohne Nachfrage installieren. Aus (Standard): erst nach Zustimmung des Nutzers.
+    public var autoInstallUpdates = false
     public var fileSearch = FileSearchConfig()
     public var webSearches = WebSearch.defaults
     public var system = SystemCommandSetting.defaults
@@ -52,7 +54,7 @@ public struct GibbyConfig: Codable, Sendable, Hashable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case hotkey, launchAtLogin, checkUpdates, fileSearch, webSearches, system, calculator, disabledFeatures,
+        case hotkey, launchAtLogin, checkUpdates, autoInstallUpdates, fileSearch, webSearches, system, calculator, disabledFeatures,
              defaultSearch, terminal, sshHosts, sshKeyword, exclusions, language, theme, learning, clipboard, snippets,
              contacts, mail, music, passwords, dictionary, migrations
     }
@@ -63,6 +65,7 @@ public struct GibbyConfig: Codable, Sendable, Hashable {
         hotkey = try c.value(.hotkey, d.hotkey)
         launchAtLogin = try c.value(.launchAtLogin, d.launchAtLogin)
         checkUpdates = try c.value(.checkUpdates, d.checkUpdates)
+        autoInstallUpdates = try c.value(.autoInstallUpdates, d.autoInstallUpdates)
         fileSearch = try c.value(.fileSearch, d.fileSearch)
         webSearches = try c.value(.webSearches, d.webSearches)
         calculator = try c.value(.calculator, d.calculator)

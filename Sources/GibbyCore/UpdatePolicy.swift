@@ -20,6 +20,62 @@ public enum UpdatePolicy {
     /// Passwortabruf, Geheimnis in der Zwischenablage).
     public static func mayInstall(panelOpen: Bool, busy: Bool) -> Bool { !panelOpen && !busy }
 
+    /// So lange bleibt ein geladenes, nicht bestätigtes Update im Arbeitsordner; danach verwerfen, die nächste Prüfung lädt neu.
+    public static let pendingLifetime: TimeInterval = 24 * 3600
+
+    /// Geladenes und vollständig geprüftes Update (Prüfsumme, Zip, Signatur), das auf die Installation wartet.
+    /// `approved` setzt nur der Nutzer (Suchleiste, Einstellungen, Menü), nie die Config.
+    public struct Pending: Equatable, Sendable {
+        public var version: String
+        public var loadedAt: Date
+        public var approved: Bool
+        public init(version: String, loadedAt: Date, approved: Bool = false) {
+            self.version = version
+            self.loadedAt = loadedAt
+            self.approved = approved
+        }
+    }
+
+    /// Nächster Schritt für ein wartendes Update.
+    public enum Step: Equatable, Sendable {
+        /// Einspielen, sobald die Leiste zu ist und nichts läuft (`mayInstall`).
+        case install
+        /// Hinweis zeigen und auf Zustimmung warten.
+        case ask
+        /// Bundle verwerfen (zu lange unbestätigt).
+        case discard
+    }
+
+    /// Zustimmung oder Schalter „Updates ohne Nachfrage installieren“ -> einspielen; sonst nachfragen, nach
+    /// `pendingLifetime` ohne Zustimmung verwerfen.
+    public static func step(_ p: Pending, autoInstall: Bool, now: Date) -> Step {
+        if p.approved || autoInstall { return .install }
+        return now.timeIntervalSince(p.loadedAt) >= pendingLifetime ? .discard : .ask
+    }
+
+    /// Gefundene Version laden? Ja, wenn nichts wartet oder sie neuer ist als das wartende Update (das dann ersetzt wird).
+    /// Ein bestätigtes Update wird nicht mehr ersetzt (es wird gleich eingespielt).
+    public static func shouldLoad(_ latest: String, pending: Pending?) -> Bool {
+        guard let p = pending else { return true }
+        return !p.approved && isNewer(latest, than: p.version)
+    }
+
+    /// Return in der Suchleiste installiert das bereite Update nur bei leerer Eingabe, ohne Pfeiltasten-Auswahl,
+    /// ohne Aktionsliste und Rückfrage; sonst wirkt Return wie bisher.
+    public static func returnInstalls(ready: Bool, queryEmpty: Bool, browsing: Bool) -> Bool {
+        ready && queryEmpty && !browsing
+    }
+
+    /// Versionsvergleich Punkt für Punkt numerisch (fehlende Stellen = 0).
+    public static func isNewer(_ a: String, than b: String) -> Bool {
+        let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(x.count, y.count) {
+            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
+            if l != r { return l > r }
+        }
+        return false
+    }
+
     /// Zip vor dem Entpacken vollständig prüfen (F06, N7). Zentralverzeichnis: jeder Name unter `root/`, kein absoluter Pfad,
     /// kein `..`, kein Backslash, keine doppelten Namen (ohne Groß-/Kleinschreibung), nur Dateien und Ordner (kein Symlink),
     /// nur „stored“/„deflate“, unverschlüsselt. Jeder lokale Header steht genau dort, wo der vorige Eintrag endet (ab Offset 0,

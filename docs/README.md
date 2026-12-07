@@ -151,12 +151,21 @@ Eigener macOS-Launcher. Suchleiste per Hotkey steuert den Mac.
 - Fehler beim Registrieren: Statuszeile der Suchleiste, Info-Zeile und Systemprotokoll (Subsystem `local.gibby`, Kategorie `login`).
 - Nach einem Selbst-Update bleibt der Pfad gleich; fehlt die Registrierung, holt der Start sie nach.
 
+## Umgesetzt: Updates ohne Nachfrage installieren (P53)
+
+- Info > Berechtigungen: Schalter „Updates ohne Nachfrage installieren“ (`autoInstallUpdates`, Standard aus; alte config.json ohne Feld = aus). Info > Updates zeigt den Zustand nur lesend (Zeile „Installation“).
+- Aus: Prüfen, Laden und alle Prüfungen wie bisher vor dem Anbieten; installiert wird erst nach Zustimmung: Return in der Suchleiste bei leerer Eingabe („Update X ist bereit – Return installiert, Esc später“), „Jetzt installieren“ unter Info > Updates, „Update X installieren“ im Menü des Menüleisten-Symbols. Danach wie bisher 3 s nach dem Schließen der Leiste, nur wenn nichts läuft, Neustart.
+- „Später“ tut nichts; die Hinweise bleiben bis zur Installation oder bis eine neuere Version das wartende Update ersetzt. Unbestätigte Bundles werden nach 24 h gelöscht, die nächste Prüfung lädt neu.
+- An: stilles Installieren nach dem Schließen der Leiste wie bisher. Die Zustimmung liegt nur im Speicher, nie in der Config.
+- Bestandsinstallationen: das bisher stille Updaten endet mit dieser Version, bis der Schalter an ist.
+
 ## Sicherheit
 
 - Signatur mit Hardened Runtime, Entitlements nur Apple Events und Kontakte (`Resources/gibby.entitlements`), Prüfung mit `scripts/check-signing.sh`.
 - SSH: gibby speichert keine SSH-Passwörter und gibt keine ein. Das Terminal startet `ssh [-p port] [user@]host` ohne weitere Optionen; Anmeldung per SSH-Key oder Eingabe im Terminal.
   - Einmalig beim Start: Einträge des alten Schlüsselbund-Dienstes `gibby.ssh` werden gelöscht, ohne sie zu lesen.
-- Update nur mit gleicher Signatur wie die laufende App (Identifier und Zertifikat); ad-hoc signiert gibt es kein automatisches Update.
+- Update nur mit gleicher Signatur wie die laufende App (Identifier und Zertifikat); ad-hoc signiert gibt es kein automatisches Update. Installiert wird nur nach Zustimmung oder mit eingeschaltetem „Updates ohne Nachfrage installieren“.
+- Restrisiko: Ein Prozess des eigenen Kontos kann in `config.json` den Schalter einschalten (wie jede Einstellung). Das Bundle wird trotzdem unmittelbar vor dem Ersetzen erneut gegen die Signatur der laufenden App geprüft.
 - CLIs (`op`, `bw`): Datei und Ordner gehören root oder dem Benutzer und sind nicht für Gruppe oder alle beschreibbar; `op` zusätzlich mit Signatur der Team-ID von AgileBits.
 - Update: Zip-Einträge vorab geprüft (kein Symlink, kein `..`, kein absoluter Pfad), Entpacken in frischen 0700-Ordner, Signatur unmittelbar vor dem Ersetzen erneut geprüft.
 - Restrisiko Bitwarden: Solange der Tresor offen ist, ist die Sitzung für Prozesse des eigenen Kontos lesbar. Kurze Auto-Sperre wählen.

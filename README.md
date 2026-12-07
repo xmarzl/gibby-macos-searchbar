@@ -11,7 +11,7 @@ Press <kbd>⌥</kbd> <kbd>Space</kbd>, type, hit <kbd>Return</kbd>.
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](#install)
 [![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)](Package.swift)
-[![Version 0.14.2](https://img.shields.io/badge/version-0.14.2-2ea44f)](releases/0.14.2)
+[![Version 0.14.3](https://img.shields.io/badge/version-0.14.3-2ea44f)](releases/0.14.3)
 [![License: PolyForm Noncommercial / Internal Use](https://img.shields.io/badge/license-PolyForm%20Noncommercial%20%2F%20Internal%20Use-blue)](LICENSE.md)
 
 [See it in action](#see-it-in-action) · [Features](#features) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Settings](#settings) · [Privacy](#privacy) · [Security](#security) · [Build](#build-from-source)
@@ -285,8 +285,8 @@ All system commands: `screensaver`, `trash`, `emptytrash`, `logout`, `sleep`, `s
 
 ### Download
 
-1. Get the latest zip from [`releases/0.14.2/`](releases/0.14.2): `gibby-0.14.2.zip` and `gibby-0.14.2.zip.sha256`.
-2. Optional: check it with `shasum -a 256 -c gibby-0.14.2.zip.sha256`.
+1. Get the latest zip from [`releases/0.14.3/`](releases/0.14.3): `gibby-0.14.3.zip` and `gibby-0.14.3.zip.sha256`.
+2. Optional: check it with `shasum -a 256 -c gibby-0.14.3.zip.sha256`.
 3. Unzip and move `gibby.app` to `~/Applications` (or any folder you can write to, so gibby can update itself).
 4. Open it. gibby is not notarized: if macOS refuses to open it, allow it under System Settings > Privacy & Security.
 5. The setup assistant asks whether gibby should start at login (on by default, you can turn it off).
@@ -307,8 +307,10 @@ On first launch (once after installing, and once after updating from an older ve
 
 ### Updates
 
-- gibby checks `VERSION` in this repository at launch and every 6 hours, downloads the matching zip, verifies the SHA-256, the bundle and its signature, and replaces itself once the search bar is closed. Any error leaves the old version untouched.
-- Turn it off under Settings > General, or check by hand under Settings > About.
+- gibby checks `VERSION` in this repository at launch and every 6 hours, downloads the matching zip and verifies the SHA-256, the bundle and its signature. Any error leaves the old version untouched.
+- gibby asks before installing: the search bar shows "Update X is ready – Return installs, Esc later", Settings > About has Install now, and the menu bar icon has Install update X. After you agree, gibby replaces itself once the search bar is closed and restarts. Later does nothing; a download you have not approved is discarded after 24 hours and fetched again on the next check.
+- Settings > About > Permissions > Install updates without asking (off by default) installs updates silently once the search bar is closed. This also applies to existing installs: updating no longer happens silently unless you turn it on.
+- Turn checking off under Settings > General, or check by hand under Settings > About.
 - `VERSION` holds the current version.
 - Each release lives in `releases/<version>/` as `gibby-<version>.zip` plus `gibby-<version>.zip.sha256`.
 - gibby compares `VERSION` with its own version and verifies the SHA-256 before installing.
@@ -352,7 +354,7 @@ Type `gibby` or use the menu bar icon (<kbd>⌘</kbd> <kbd>,</kbd> in its menu).
 
 <img src="Resources/Logo.png" width="28" height="28" align="absmiddle" alt=""> gibby has no telemetry, no analytics and no account. It only goes online for:
 
-- **Updates**: `VERSION` and the release zip from this repository on `raw.githubusercontent.com`. Can be turned off.
+- **Updates**: `VERSION` and the release zip from this repository on `raw.githubusercontent.com`. Can be turned off. Installing waits for your consent unless you turn on Install updates without asking.
 - **Favicons**: for web searches, bookmarks and URLs, `favicon.ico` or `apple-touch-icon.png` straight from that site, cached in `~/Library/Application Support/gibby/icons/`. No third-party icon service.
 
 Web searches and URLs open in your browser. The password manager CLIs and your own workflow scripts do their own networking. Settings, learned results, the search history and the clipboard history live in `~/Library/Application Support/gibby/`. Learning keeps which result you picked for which input, for 180 days and up to 50 MB by default; turn it off or clear it under Settings > Advanced.
@@ -370,7 +372,7 @@ Workflows live in `~/Library/Application Support/gibby/workflows/` (one folder p
 ## Security
 
 - The app is signed with the Hardened Runtime; entitlements are limited to Apple Events and Contacts.
-- Updates install only when the new app carries the same signature as the running one. Ad-hoc signed builds do not update themselves.
+- Updates install only when the new app carries the same signature as the running one, and only after you agree (or with Install updates without asking on). The bundle is checked again right before it replaces the app. Ad-hoc signed builds do not update themselves.
 - gibby stores no SSH passwords and never types them; the terminal runs plain `ssh` with your own SSH settings.
 - Bitwarden: while the vault is unlocked, the session key is passed to each `bw` call and can be read by processes running under your own account. Keep the auto-lock short.
 

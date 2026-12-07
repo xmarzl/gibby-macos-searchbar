@@ -601,10 +601,23 @@ final class InfoPage: FormPage {
         let status = StatusView()
         binder.bind { [weak status] in status?.show(Updater.shared.status) }
         let check = binder.button(S("info.check"), symbol: "arrow.clockwise") { Updater.shared.checkNow() }
-        binder.bind { [weak check] in check?.isEnabled = Updater.shared.status != .checking }
-        row(S("info.status"), NSStackView(views: [status, check]),
+        // Wartet ein geprüftes Update, steht „Jetzt installieren“ an dieser Stelle (passt so auch in die Mindestbreite)
+        binder.bind { [weak check] in
+            check?.isEnabled = Updater.shared.status != .checking
+            check?.isHidden = Updater.shared.readyVersion != nil
+        }
+        let install = binder.button(S("info.install"), symbol: "arrow.down.to.line") { Updater.shared.approve() }
+        binder.bind { [weak install] in install?.isHidden = Updater.shared.readyVersion == nil }
+        row(S("info.status"), NSStackView(views: [status, check, install]),
             icon: SettingsStyle.badge("arrow.down.circle.fill", .systemBlue, size: 22), hint: S("info.status.hint"),
             terms: "Update")
+        // Nur lesbar: der Schalter steht unter Berechtigungen (eine Quelle, kein zweiter Schalter)
+        let mode = SettingsStyle.label("", color: GStyle.secondary)
+        binder.bind { [weak mode] in
+            mode?.stringValue = S(ConfigStore.shared.config.autoInstallUpdates ? "info.installMode.auto" : "info.installMode.ask")
+        }
+        row(S("info.installMode"), mode, icon: SettingsStyle.badge("hand.raised.fill", .systemGray, size: 22),
+            hint: S("info.installMode.hint"), terms: "Update Installation " + S("info.autoInstall"))
 
         section(S("info.about"))
         row(S("info.source"), binder.button("GitHub", symbol: "arrow.up.right") { NSWorkspace.shared.open(Self.repository) },
@@ -632,6 +645,9 @@ final class InfoPage: FormPage {
             row(p.name, permission(p), icon: SettingsStyle.badge(p.symbol, p.color, size: 22), hint: p.purpose,
                 terms: "Berechtigungen Permissions")
         }
+        row(S("info.autoInstall"), binder.toggle(\.autoInstallUpdates),
+            icon: SettingsStyle.badge("arrow.down.circle.fill", .systemBlue, size: 22), hint: S("info.autoInstall.hint"),
+            terms: "Update Berechtigungen Permissions Installation")
         row(S("info.setup"), GButton(S("general.setup.open")) {
                 NotificationCenter.default.post(name: SetupAssistant.openRequest, object: nil)
             },
@@ -779,6 +795,7 @@ private final class StatusView: NSStackView {
         case .checking: (nil, GStyle.secondary, S("info.status.checking"))
         case .upToDate: ("checkmark.seal.fill", .systemGreen, S("info.status.current"))
         case .available(let v): ("arrow.down.circle.fill", .systemBlue, S("info.status.available", ["version": v]))
+        case .ready(let v): ("shippingbox.fill", .systemBlue, S("info.status.ready", ["version": v]))
         case .failed(let why): ("exclamationmark.triangle.fill", .systemOrange, S("info.status.failed", ["reason": why]))
         }
         icon.isHidden = symbol == nil

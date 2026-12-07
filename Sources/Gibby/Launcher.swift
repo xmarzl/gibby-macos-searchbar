@@ -144,9 +144,12 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         refresh()
     }
 
+    /// Update-Zeile über der Trefferliste: „verfügbar“ (Klick öffnet Info) oder „bereit“ (Return installiert, Esc später).
     @objc private func updateStatusChanged() {
-        if case .available = Updater.shared.status { updateAvailable = true } else { updateAvailable = false }
-        updateLine.text = L10n.t("app.launcher.update")
+        let ready = Updater.shared.readyVersion
+        if case .available = Updater.shared.status { updateAvailable = true } else { updateAvailable = ready != nil }
+        updateLine.text = ready.map { L10n.t("app.launcher.updateReady", ["version": $0]) } ?? L10n.t("app.launcher.update")
+        updateLine.toolTip = ready == nil ? nil : updateLine.text
         updateLine.isHidden = !updateAvailable
         if panel.isVisible { layoutPanel() }
     }
@@ -644,6 +647,10 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
             if actionMode == nil, historyIndex != nil { browseHistory(-1) } else { moveSelection(1) }
         case (37, [.command]):                                                       // Cmd+L: große Schrift
             showLarge()
+        case (36, []) where !e.isARepeat && returnInstallsUpdate,                    // Enter: bereites Update installieren
+             (76, []) where !e.isARepeat && returnInstallsUpdate:
+            Updater.shared.approve()
+            hide(restoreFocus: true)
         case (36, []), (76, []):                                                     // Enter
             if e.isARepeat, pendingConfirm != nil { break }                          // Auto-Repeat bestätigt nie
             perform(selected, reveal: false)
@@ -669,6 +676,12 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
             perform(d, reveal: false)                                                // Cmd+1..9
         }
         return true
+    }
+
+    /// Return meint das bereite Update: leere Eingabe, keine Pfeiltasten-Auswahl, keine Aktionsliste oder Rückfrage.
+    private var returnInstallsUpdate: Bool {
+        UpdatePolicy.returnInstalls(ready: Updater.shared.readyVersion != nil, queryEmpty: input.stringValue.isEmpty,
+                                    browsing: movedSelection || actionMode != nil || pendingConfirm != nil || historyIndex != nil)
     }
 
     /// Suchverlauf: `step` 1 = ältere Eingabe, -1 = neuere; hinter der neuesten steht wieder die eigene Eingabe.
