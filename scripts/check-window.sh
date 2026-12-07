@@ -89,7 +89,7 @@ MainActor.assumeIsolated {
     let sizes: [(String, NSSize)] = [("min", window.minSize), ("860x620", NSSize(width: 860, height: 620)),
                                      ("1000x700", NSSize(width: 1000, height: 700))]
     let pages = ["overview", "general", "features", "terminal", "workflows", "contacts", "music", "passwords", "exclusions",
-                 "appearance", "advanced", "info", "mail", "dictionary", "websearch", "clipboard", "snippets"]
+                 "appearance", "advanced", "info", "mail", "translation", "dictionary", "websearch", "clipboard", "snippets"]
     for dark in [false, true] {
         let ap = NSAppearance(named: dark ? .darkAqua : .aqua)!
         let mode = dark ? "dark" : "light"

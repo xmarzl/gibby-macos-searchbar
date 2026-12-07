@@ -11,7 +11,7 @@ Press <kbd>⌥</kbd> <kbd>Space</kbd>, type, hit <kbd>Return</kbd>.
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)](#install)
 [![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)](Package.swift)
-[![Version 0.14.3](https://img.shields.io/badge/version-0.14.3-2ea44f)](releases/0.14.3)
+[![Version 0.15.0](https://img.shields.io/badge/version-0.15.0-2ea44f)](releases/0.15.0)
 [![License: PolyForm Noncommercial / Internal Use](https://img.shields.io/badge/license-PolyForm%20Noncommercial%20%2F%20Internal%20Use-blue)](LICENSE.md)
 
 [See it in action](#see-it-in-action) · [Features](#features) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Settings](#settings) · [Privacy](#privacy) · [Security](#security) · [Build](#build-from-source)
@@ -95,7 +95,7 @@ Type math right away: `12*7+3`. Start with `=` for functions and constants: `sqr
 
 ### Workflows
 
-A keyword runs a script (zsh, AppleScript, Python 3, JavaScript). Output as notification, clipboard, paste or result list. The bundled example `uuid` (Generate UUID, off until you turn it on) copies a fresh UUID, which then also shows up in your clipboard history.
+A keyword runs a script (zsh, AppleScript, Python 3, JavaScript). Output as notification, clipboard, paste, result list or sections (JSON). The bundled example `uuid` (Generate UUID, off until you turn it on) copies a fresh UUID, which then also shows up in your clipboard history.
 
 <div align="center">
 
@@ -233,6 +233,14 @@ A keyword runs a script (zsh, AppleScript, Python 3, JavaScript). Output as noti
 
 </div>
 
+### DeepL
+
+`deepl guten Tag`: the translation from DeepL in your default target language (Settings, Translation; German by default). `deepl en: guten Tag` picks the target language for this one call. The row shows the translation and "DeepL, DE→EN-US"; <kbd>Return</kbd> copies it, <kbd>⌘</kbd> <kbd>→</kbd> pastes it into the previous app or shows it large. Off until you turn it on and paste your own API key from your DeepL account (kept only in the keychain; keys ending in `:fx` use the Free API).
+
+### Sections from your own scripts
+
+A workflow with the output Sections (JSON) prints `{"sections":[{"title":"Verbs","items":["jump","bounce"]}]}`; gibby shows one row per section: the entries comma-separated, the section name small below. <kbd>Return</kbd> copies the row, <kbd>⌘</kbd> <kbd>→</kbd> copies all, a single entry or opens the optional `"url"` in your browser. Output over 64 KB, more than 20 sections or more than 50 entries in a section is rejected with a message.
+
 ### Search history
 
 <kbd>↑</kbd> brings back what you ran before, newest first; <kbd>↓</kbd> goes back to your own input. Clipboard and password searches are never kept. Turn it off under Settings > Advanced.
@@ -272,6 +280,7 @@ A keyword runs a script (zsh, AppleScript, Python 3, JavaScript). Output as noti
 | `pass`, `pass mail` | Passwords from 1Password (`op`) and Bitwarden/Vaultwarden (`bw`): Return copies the password, Cmd+Return the username, Cmd+Right: username, password, one-time code, website |
 | `ssh`, `ssh user@host:port` | SSH: saved hosts and free addresses, opened in your default terminal |
 | `define serendipity` | Dictionary: the definition from the macOS dictionaries, Return opens it in Dictionary, Cmd+C copies it |
+| `deepl guten Tag`, `deepl en: guten Tag` | DeepL (off by default, your own API key): translation into the default or the given target language, Return copies it, Cmd+Right: paste, show large |
 | **Cmd+L** on a result | Large Type: show the result full screen |
 | **Up** in the bar | Search history: what you ran before, newest first |
 | `gibby`, `gibby appearance` | Open the settings, or a settings page |
@@ -285,8 +294,8 @@ All system commands: `screensaver`, `trash`, `emptytrash`, `logout`, `sleep`, `s
 
 ### Download
 
-1. Get the latest zip from [`releases/0.14.3/`](releases/0.14.3): `gibby-0.14.3.zip` and `gibby-0.14.3.zip.sha256`.
-2. Optional: check it with `shasum -a 256 -c gibby-0.14.3.zip.sha256`.
+1. Get the latest zip from [`releases/0.15.0/`](releases/0.15.0): `gibby-0.15.0.zip` and `gibby-0.15.0.zip.sha256`.
+2. Optional: check it with `shasum -a 256 -c gibby-0.15.0.zip.sha256`.
 3. Unzip and move `gibby.app` to `~/Applications` (or any folder you can write to, so gibby can update itself).
 4. Open it. gibby is not notarized: if macOS refuses to open it, allow it under System Settings > Privacy & Security.
 5. The setup assistant asks whether gibby should start at login (on by default, you can turn it off).
@@ -356,6 +365,7 @@ Type `gibby` or use the menu bar icon (<kbd>⌘</kbd> <kbd>,</kbd> in its menu).
 
 - **Updates**: `VERSION` and the release zip from this repository on `raw.githubusercontent.com`. Can be turned off. Installing waits for your consent unless you turn on Install updates without asking.
 - **Favicons**: for web searches, bookmarks and URLs, `favicon.ico` or `apple-touch-icon.png` straight from that site, cached in `~/Library/Application Support/gibby/icons/`. No third-party icon service.
+- **DeepL (only when turned on)**: the text you type and the target language go to DeepL. Only the text after the `deepl` keyword, at least 2 characters, 400 ms after you stop typing; never your clipboard, never input after the password or clipboard keyword. Your API key stays in the keychain (`gibby.deepl`), never in `config.json` or logs. Translations stay in memory only and are never learned or kept in the search history.
 
 Web searches and URLs open in your browser. The password manager CLIs and your own workflow scripts do their own networking. Settings, learned results, the search history and the clipboard history live in `~/Library/Application Support/gibby/`. Learning keeps which result you picked for which input, for 180 days and up to 50 MB by default; turn it off or clear it under Settings > Advanced.
 

@@ -41,6 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         engine.mailAccess = { Permission.fullDisk.isGranted }
         // Wörterbuch: nur lokale macOS-Wörterbücher (Dictionary Services), Abfrage auf der Queue der Suche
         engine.dictionary = { Definitions.lookup($0) }
+        // Übersetzung: DeepL (nur eingeschaltet und nach dem Keyword), Schlüssel nur aus dem Schlüsselbund
+        engine.translationProviders = [DeepLProvider(keys: KeychainSecretStore.deepl)]
         ContactsLoader.shared.start(engine)
         makeLauncher()
         purgeLegacySSHKeychain()

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum ItemKind: Sendable { case application, calculator, fallbackWebSearch, systemSetting, file, webSearch, url, system, settings, keyword, ssh,
-                                  clipboard, snippet, workflow, contact, music, password, mail, dictionary }
+                                  clipboard, snippet, workflow, contact, music, password, mail, dictionary, translation }
 
 /// Was Enter mit einem Treffer macht. Die App führt die Aktion aus, der Kern bleibt AppKit-frei.
 public enum ItemAction: Sendable, Hashable {
@@ -28,6 +28,8 @@ public enum ItemAction: Sendable, Hashable {
     /// Enter: in Apple Mail öffnen, Cmd+Enter: emlx-Datei im Finder zeigen.
     /// `indirect`: die große Nutzlast bliebe sonst in jedem `SearchItem` und verlangsamt die App-Suche um ein Vielfaches.
     indirect case mail(MailMessage)
+    /// Wortart-Gruppe eines Übersetzungsdienstes: Enter kopiert `text`, die Aktionsliste kennt die Einträge einzeln.
+    indirect case translation(TranslationRow)
 }
 
 public enum ItemIcon: Sendable, Hashable {
@@ -130,6 +132,7 @@ public struct SearchItem: Sendable, Hashable {
         case .password: action = .autocomplete(argument); icon = .symbol("key.fill")
         case .mail: action = .autocomplete(argument); icon = .app(bundleID: MailSearch.appBundleID)
         case .dictionary: action = .openURL(Definitions.url(title)); icon = .app(bundleID: Definitions.appBundleID)
+        case .translation: action = .copyText(argument); icon = .symbol("translate")
         }
         self.init(id: id, kind: kind, title: title, subtitle: subtitle, path: path, argument: argument,
                   action: action, icon: icon)

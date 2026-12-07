@@ -34,6 +34,8 @@ enum Actions {
         case .openURL(let s):
             guard let url = URL(string: s), NSWorkspace.shared.open(url) else { return .failed(.text(L10n.t("app.action.invalidURL"))) }
             return .close(restoreFocus: false)
+        case .translation(let row):
+            return run(.copyText(row.text))
         case .copyText(let text):
             let pb = NSPasteboard.general
             pb.clearContents()

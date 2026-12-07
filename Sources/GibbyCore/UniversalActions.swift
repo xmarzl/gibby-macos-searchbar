@@ -8,6 +8,7 @@ public enum ActionSubject: Sendable, Hashable {
     case contact(Contact)
     case password(PasswordItem)   // nur Metadaten; Geheimnisse holt die App erst beim Ausführen
     case mail(MailMessage)
+    case translation(TranslationRow)   // Wortart-Gruppe: alle Einträge, einzeln, Seite des Dienstes
 
     /// Wert als Text (Argument für Workflows).
     public var value: String {
@@ -16,6 +17,7 @@ public enum ActionSubject: Sendable, Hashable {
         case .contact(let c): c.title
         case .password(let i): i.title
         case .mail(let m): m.subject
+        case .translation(let r): r.text
         }
     }
 
@@ -28,6 +30,7 @@ public enum ActionSubject: Sendable, Hashable {
         case .contact(let c): c.title
         case .password(let i): i.title
         case .mail(let m): m.subject
+        case .translation(let r): Snippet.preview(r.text, max: 80)
         }
     }
 }
@@ -84,6 +87,7 @@ public enum UniversalActions {
         case .copyText(let t): return .text(t)
         case .contact(let id): return contacts?.contact(id: id).map { .contact($0) }
         case .mail(let m): return .mail(m)
+        case .translation(let r): return .translation(r)
         case .workflowItem(_, let arg): return .text(arg)
         case .snippet(let id): return snippets.first { $0.id == id }.map { .text($0.text) }
         case .clipboard(let id):
@@ -124,6 +128,8 @@ public enum UniversalActions {
             return passwordActions(i)
         case .mail(let m):
             return mailActions(m)
+        case .translation(let r):
+            return translationActions(r)
         }
         if cfg.isEnabled(feature: "workflows") {
             for w in workflows where w.enabled && w.input == .query && w.argument != .none {
@@ -152,6 +158,16 @@ public enum UniversalActions {
         var out: [UniversalAction] = []
         if !m.subject.isEmpty { out.append(UniversalAction(kind: .copyValue(m.subject), title: L10n.t("action.mail.subject"), symbol: "doc.on.doc")) }
         if !m.senderLine.isEmpty { out.append(UniversalAction(kind: .copyValue(m.senderLine), title: L10n.t("action.mail.sender"), symbol: "person")) }
+        return out
+    }
+
+    /// Wortart-Gruppe: alle kopieren, jede Übersetzung einzeln kopieren, Seite des Dienstes im Browser.
+    static func translationActions(_ r: TranslationRow) -> [UniversalAction] {
+        var out = [UniversalAction(kind: .copyValue(r.text), title: L10n.t("action.translate.copyAll"), symbol: "doc.on.doc")]
+        if r.items.count > 1 {
+            out += r.items.map { UniversalAction(kind: .copyValue($0), title: L10n.t("action.translate.copy", ["value": $0]), symbol: "doc.on.doc") }
+        }
+        if let u = r.url { out.append(UniversalAction(kind: .link(u), title: L10n.t("action.translate.browser"), symbol: "safari")) }
         return out
     }
 

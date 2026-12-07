@@ -892,8 +892,8 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         if panel.isVisible, pendingConfirm == nil { showStatus(baseStatus) }
         if let text = run.failureText(w) { report(text); return }
         guard run.status == .ok else { return }
-        if w.output == .list {
-            // Gleiche Eingabe zeigt jetzt die Einträge. Aus der Aktionsliste: Eingabe auf `<keyword> <Objekt>` setzen.
+        if w.output.showsRows {
+            // Gleiche Eingabe zeigt jetzt die Einträge bzw. Abschnitte. Aus der Aktionsliste: Eingabe auf `<keyword> <Objekt>` setzen.
             let rest = (argument ?? "").trimmingCharacters(in: .whitespaces)
             engine.cacheWorkflowList(w, query: rest, run: run)
             guard panel.isVisible else { return }
@@ -906,7 +906,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     /// Ausgabe an ihr Ziel. Mitteilung ohne Erlaubnis: Text in der Statuszeile.
     private func deliver(_ text: String, to output: WorkflowOutput, name: String, target: NSRunningApplication?) {
         switch output {
-        case .none, .list:
+        case .none, .list, .sections:
             hide(restoreFocus: true)
         case .clipboard, .paste, .replace:
             guard !text.isEmpty else { report(L10n.t("app.workflow.noOutput", ["name": name])); return }

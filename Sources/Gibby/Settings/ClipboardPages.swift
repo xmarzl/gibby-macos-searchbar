@@ -418,7 +418,7 @@ final class SnippetsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegate
     private func showWorkflows(_ sender: NSView) {
         let on = ConfigStore.shared.config.isEnabled(feature: "workflows")
         let all = on ? (SettingsWindowController.engine?.workflows.items ?? []).filter {
-            $0.enabled && !$0.keyword.isEmpty && $0.output != .list
+            $0.enabled && !$0.keyword.isEmpty && !$0.output.showsRows
         } : []
         let menu = NSMenu()
         menu.autoenablesItems = false

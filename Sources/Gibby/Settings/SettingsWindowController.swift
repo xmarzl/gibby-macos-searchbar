@@ -3,7 +3,7 @@ import GibbyCore
 
 /// Seiten der Seitenleiste. Raw-Werte = Seiten-IDs aus `SettingsPage.all` (Kern), Titel `page.<id>`.
 enum SettingsPane: String, CaseIterable {
-    case overview, general, features, terminal, workflows, contacts, mail, dictionary, music, passwords, exclusions, appearance, advanced, info
+    case overview, general, features, terminal, workflows, contacts, mail, translation, music, passwords, exclusions, appearance, advanced, info
 
     var title: String { L10n.t("page." + rawValue) }
 
@@ -16,7 +16,7 @@ enum SettingsPane: String, CaseIterable {
         case .workflows: "arrow.triangle.branch"
         case .contacts: "person.crop.circle.fill"
         case .mail: "envelope.fill"
-        case .dictionary: "character.book.closed.fill"
+        case .translation: "translate"
         case .music: "music.note"
         case .passwords: "key.fill"
         case .exclusions: "hand.raised.fill"
@@ -35,7 +35,7 @@ enum SettingsPane: String, CaseIterable {
         case .workflows: .systemPurple
         case .contacts: .systemBrown
         case .mail: .systemBlue
-        case .dictionary: .systemOrange
+        case .translation: .systemCyan
         case .music: .systemPink
         case .passwords: .systemYellow
         case .exclusions: .systemRed
@@ -57,7 +57,7 @@ enum SettingsPane: String, CaseIterable {
         case .workflows: return WorkflowsPage()
         case .contacts: return ContactsPage()
         case .mail: return MailPage()
-        case .dictionary: return DictionaryPage()
+        case .translation: return TranslationPage()
         case .music: return MusicPage()
         case .passwords: return PasswordsPage()
         case .exclusions: return ExclusionsPage()
@@ -317,14 +317,17 @@ final class SettingsRootController: NSSplitViewController, NSTableViewDataSource
         _ = view
         let key = Self.normalize(name)
         let id = SettingsPage.all.first { $0.id == key || Self.normalize($0.title) == key }?.id ?? key
-        // Universal Actions stehen auf der Seite Workflows
-        if let pane = SettingsPane(rawValue: id == "actions" ? SettingsPane.workflows.rawValue : id) {
+        // Universal Actions stehen auf der Seite Workflows, Wörterbuch und DeepL auf der Seite Übersetzung
+        if let pane = SettingsPane(rawValue: Self.aliases[id] ?? id) {
             show(pane)
         } else if let section = FeatureSection(id) {
             show(.features)
             (page(.features) as? FeaturesPage)?.show(section)
         }
     }
+
+    private static let aliases = ["actions": SettingsPane.workflows.rawValue, "dictionary": SettingsPane.translation.rawValue,
+                                  "deepl": SettingsPane.translation.rawValue]
 
     private static func normalize(_ s: String) -> String {
         s.trimmingCharacters(in: .whitespaces).lowercased()

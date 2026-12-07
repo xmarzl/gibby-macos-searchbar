@@ -245,10 +245,12 @@ final class WorkflowsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
         showRows(w)
     }
 
-    /// Ergebnisliste-Zeilen nur bei Ausgabe „Ergebnisliste“; Argument und Live-Filter nur bei Eingabe in gibby.
+    /// „Gewählter Eintrag“ nur bei Ausgabe „Ergebnisliste“, Live-Filter auch bei „Abschnitte (JSON)“;
+    /// Argument und Live-Filter nur bei Eingabe in gibby.
     private func showRows(_ w: Workflow?) {
         let list = w?.output == .list, query = (w?.input ?? .query) == .query
         for r in listRows { r.isHidden = !list }
+        liveRow?.isHidden = !(w?.output.showsRows ?? false)
         if !query { liveRow?.isHidden = true }
         argumentRow?.isHidden = !query
     }

@@ -40,6 +40,9 @@ public struct GibbyConfig: Codable, Sendable, Hashable {
     public var passwords = PasswordsConfig()
     /// Wörterbuch: `define <wort>` zeigt die Definition aus den lokalen macOS-Wörterbüchern.
     public var dictionary = KeywordSetting(keyword: "define")
+    /// DeepL (`deepl <text>`): aus bis zum Einschalten (der Text geht an DeepL). Der API-Schlüssel steht nie hier,
+    /// nur im Schlüsselbund (`KeychainSecretStore.deepl`).
+    public var deepl = DeepLConfig()
     /// Erledigte einmalige Umstellungen. Neue Configs haben alle, siehe `GibbyConfig.migrate`.
     public var migrations = GibbyConfig.allMigrations
 
@@ -56,7 +59,7 @@ public struct GibbyConfig: Codable, Sendable, Hashable {
     enum CodingKeys: String, CodingKey {
         case hotkey, launchAtLogin, checkUpdates, autoInstallUpdates, fileSearch, webSearches, system, calculator, disabledFeatures,
              defaultSearch, terminal, sshHosts, sshKeyword, exclusions, language, theme, learning, clipboard, snippets,
-             contacts, mail, music, passwords, dictionary, migrations
+             contacts, mail, music, passwords, dictionary, deepl, migrations
     }
 
     public init(from decoder: Decoder) throws {
@@ -85,6 +88,7 @@ public struct GibbyConfig: Codable, Sendable, Hashable {
         music = try c.value(.music, d.music)
         passwords = try c.value(.passwords, d.passwords)
         dictionary = try c.value(.dictionary, d.dictionary)
+        deepl = try c.value(.deepl, d.deepl)
         migrations = try c.value(.migrations, [])
         // Unbekannte Befehle ignorieren, neue Befehle mit Default ergänzen
         let raw = try c.value(.system, [String: SystemCommandSetting]())
@@ -139,6 +143,7 @@ public struct GibbyConfig: Codable, Sendable, Hashable {
         case "music": music.enabled
         case "passwords": passwords.enabled
         case "dictionary": dictionary.enabled
+        case "deepl": deepl.enabled
         case "history": learning.searchHistory
         default: !disabledFeatures.contains(id)
         }
@@ -159,11 +164,32 @@ public struct GibbyConfig: Codable, Sendable, Hashable {
         case "music": music.enabled = on
         case "passwords": passwords.enabled = on
         case "dictionary": dictionary.enabled = on
+        case "deepl": deepl.enabled = on
         case "history": learning.searchHistory = on
         default:
             disabledFeatures.removeAll { $0 == id }
             if !on { disabledFeatures.append(id) }
         }
+    }
+}
+
+/// DeepL: An/Aus (Standard aus), Keyword, Standard-Zielsprache (`DeepL.targets`, sonst Deutsch).
+public struct DeepLConfig: Codable, Sendable, Hashable {
+    public var keyword = "deepl"
+    public var enabled = false
+    public var targetLanguage = DeepL.defaultTarget
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey { case keyword, enabled, targetLanguage }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = DeepLConfig()
+        keyword = try c.value(.keyword, d.keyword)
+        enabled = try c.value(.enabled, d.enabled)
+        let t = try c.value(.targetLanguage, d.targetLanguage)
+        targetLanguage = DeepL.targets.contains(t) ? t : d.targetLanguage
     }
 }
 

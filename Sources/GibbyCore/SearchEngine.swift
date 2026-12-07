@@ -147,6 +147,19 @@ public final class SearchEngine: @unchecked Sendable {
         var latest: SearchToken?
     }
 
+    /// Übersetzungsdienste (setzt die App, z. B. `DeepLProvider`; für Tests Fakes). Ohne Dienst kein Keyword.
+    /// `translate` läuft nur auf `translationQueue`, nie auf dem Hauptthread.
+    public var translationProviders: [TranslationProvider] = []
+    /// Letzte Antwort (nur im Speicher, nie auf Platte, nie gelernt); `latest` = neuester Lauf.
+    private let translationState = OSAllocatedUnfairLock(initialState: TranslationState())
+    private let translationQueue = DispatchQueue(label: "gibby.translation", qos: .userInitiated)
+
+    /// `result`: Antwort oder Fehler zur Anfrage. Fehler nur zum Anzeigen, die nächste Suche fragt neu.
+    struct TranslationState: Sendable {
+        var result: (request: TranslationRequest, result: Result<TranslationAnswer, TranslationError>)?
+        var latest: SearchToken?
+    }
+
     /// Suchverlauf unter `<dataDirectory>/history.json`. Aufnehmen nur über `recordHistory`.
     public let history: SearchHistory
 
@@ -193,6 +206,7 @@ public final class SearchEngine: @unchecked Sendable {
         if music == nil { c.music.enabled = false }
         if passwordProviders.isEmpty { c.passwords.enabled = false }
         if dictionary == nil { c.dictionary.enabled = false }
+        if !translationProviders.contains(where: { $0.id == DeepL.id }) { c.deepl.enabled = false }
         return c
     }
 
@@ -292,9 +306,16 @@ public final class SearchEngine: @unchecked Sendable {
     /// Ergebnis eines Laufs mit Ergebnisliste merken; die nächste Suche mit gleicher Eingabe zeigt die Einträge.
     public func cacheWorkflowList(_ w: Workflow, query: String, run: WorkflowRun) {
         guard run.status != .cancelled else { return }
-        let list = WorkflowList(id: w.id, query: query, items: run.status == .ok ? WorkflowItem.parse(run.output) : [],
+        var list = WorkflowList(id: w.id, query: query, items: run.status == .ok && w.output == .list ? WorkflowItem.parse(run.output) : [],
                                 error: run.failureText(w))
-        lists.withLock { $0.list = list }
+        if run.status == .ok, w.output == .sections {
+            switch TranslationSection.parse(run.output) {
+            case .success(let r): (list.sections, list.url) = (r.sections, r.url)
+            case .failure(let e): list = WorkflowList(id: w.id, query: query, items: [], error: w.name + ": " + e.message)
+            }
+        }
+        let done = list
+        lists.withLock { $0.list = done }
     }
 
     /// Objekt und Aktionen eines Treffers (Universal Actions), nil wenn die Funktion aus ist oder es keine gibt.
@@ -343,7 +364,7 @@ public final class SearchEngine: @unchecked Sendable {
         guard cfg.learning.enabled, cfg.learning.searchHistory else { return false }
         let t = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, query.count <= Self.historyMaxLength else { return false }
-        if let kind = item?.kind, kind == .password || kind == .clipboard { return false }
+        if let kind = item?.kind, kind == .password || kind == .clipboard || kind == .translation { return false }
         if let p = pasteboard?.trimmingCharacters(in: .whitespacesAndNewlines), p == t { return false }
         let first = t.prefix { !$0.isWhitespace }.lowercased()
         if [cfg.passwords.keyword, cfg.clipboard.keyword].contains(where: { !$0.isEmpty && $0.lowercased() == first }) { return false }
@@ -402,6 +423,10 @@ public final class SearchEngine: @unchecked Sendable {
             dictionaryRun(rest, route: r, token: token, limit: limit, onUpdate: onUpdate)
             return token
         }
+        if case .translate(let id, let rest) = r {
+            translationRun(id, rest, cfg, route: r, token: token, limit: limit, onUpdate: onUpdate)
+            return token
+        }
         let req: FileRequest
         if case .files(let scope, let text) = r, !text.isEmpty {
             let path = PathListing.applies(scope, text)
@@ -440,7 +465,7 @@ public final class SearchEngine: @unchecked Sendable {
     /// Live-Ergebnisliste: 150 ms nach der letzten Eingabe laufen, ein neuerer Lauf oder `cancel()` bricht ab.
     private func liveRun(_ w: Workflow, _ rest: String, route: SearchRoute, token: SearchToken, limit: Int,
                          onUpdate: @escaping @Sendable ([SearchResult]) -> Void) {
-        guard w.output == .list, w.liveFilter, !(w.argument == .required && rest.isEmpty),
+        guard w.output.showsRows, w.liveFilter, !(w.argument == .required && rest.isEmpty),
               lists.withLock({ $0.list.map { $0.id == w.id && $0.query == rest } ?? false }) == false else { return }
         lists.withLock { s in
             s.latest?.cancel()
@@ -546,6 +571,30 @@ public final class SearchEngine: @unchecked Sendable {
             let definition = lookup(rest)
             guard !token.isCancelled else { return }
             self.dictionaryState.withLock { $0.hit = (rest, definition) }
+            let cfg = self.current
+            onUpdate(Array(self.local(route, cfg, self.activeWorkflows(cfg), limit: limit).prefix(limit)))
+        }
+    }
+
+    /// Übersetzung: 400 ms nach der letzten Eingabe (ab 2 Zeichen) auf eigener Queue fragen. Ein neuerer Lauf oder
+    /// `cancel()` bricht ab, auch eine laufende Anfrage. Gleiche Anfrage wie die letzte erfolgreiche: kein neuer Lauf.
+    /// Nur nach dem Keyword (Route), nie aus der Zwischenablage; nichts wird gespeichert oder gelernt.
+    private func translationRun(_ id: String, _ rest: String, _ cfg: GibbyConfig, route: SearchRoute, token: SearchToken, limit: Int,
+                                onUpdate: @escaping @Sendable ([SearchResult]) -> Void) {
+        guard let provider = translationProviders.first(where: { $0.id == id }), let request = Translation.request(id, rest, cfg),
+              translationState.withLock({ s in
+                  guard let last = s.result, last.request == request, case .success = last.result else { return true }
+                  return false
+              }) else { return }
+        translationState.withLock { s in
+            s.latest?.cancel()
+            s.latest = token
+        }
+        translationQueue.asyncAfter(deadline: .now() + Translation.debounce) { [weak self] in
+            guard let self, !token.isCancelled else { return }
+            let result = provider.translate(request.text, target: request.target, isCancelled: { token.isCancelled })
+            guard !token.isCancelled else { return }
+            self.translationState.withLock { $0.result = (request, result) }
             let cfg = self.current
             onUpdate(Array(self.local(route, cfg, self.activeWorkflows(cfg), limit: limit).prefix(limit)))
         }
@@ -821,6 +870,13 @@ public final class SearchEngine: @unchecked Sendable {
             let hit = dictionaryState.withLock { $0.hit }
             let definition: String?? = if let hit, hit.query == rest { .some(hit.definition) } else { .none }
             return Router.dictionary(rest, keyword: cfg.dictionary.keyword, definition: definition)
+        case .translate(let id, let rest):
+            let request = Translation.request(id, rest, cfg)
+            let last = translationState.withLock { $0.result }
+            let keyword = Translation.keywords(cfg).first { $0.id == id }?.keyword ?? id
+            let title = translationProviders.first { $0.id == id }?.title ?? id
+            return Router.translation(rest, keyword: keyword, title: title, request: request,
+                                      result: last.flatMap { $0.request == request ? $0.result : nil }, limit: limit)
         case .calculator(let expr):
             let r = calculator(expr)
             return r.isEmpty ? Router.fallbacks(expr, cfg) : r

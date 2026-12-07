@@ -45,6 +45,11 @@ public enum WorkflowInputProblem: Error, Sendable, Equatable {
 /// Was mit der Ausgabe (stdout) passiert. `replace`: wie `paste`, ersetzt dabei die Markierung der vorigen App.
 public enum WorkflowOutput: String, Codable, Sendable, CaseIterable {
     case notification, clipboard, paste, replace, list, none
+    /// Abschnitte (JSON): `{"sections":[{"title":"Verben","items":["jump","bounce"]}]}`, je Abschnitt eine Trefferzeile.
+    case sections
+
+    /// Zeigt Trefferzeilen in der Leiste (Ergebnisliste, Abschnitte) statt die Ausgabe weiterzugeben.
+    public var showsRows: Bool { self == .list || self == .sections }
 
     /// Ziele für einen gewählten Eintrag der Ergebnisliste.
     public static let itemTargets: [WorkflowOutput] = [.notification, .clipboard, .paste]
@@ -123,7 +128,7 @@ public struct Workflow: Codable, Sendable, Hashable, Identifiable {
 
     /// Im Snippet-Platzhalter wählbar: keine Eingabe nötig (Zwischenablage, keine, optionales Argument).
     /// Markierung und Pflicht-Argument „brauchen Eingabe“, Ergebnislisten liefern JSON statt Text.
-    public var snippetReady: Bool { output != .list && !needsQuery && input != .selection }
+    public var snippetReady: Bool { !output.showsRows && !needsQuery && input != .selection }
 
     /// Argument fürs Skript aus der aufgelösten Eingabe (siehe `resolveInput`).
     func scriptArgument(_ value: String?) -> String? {
@@ -233,12 +238,14 @@ public struct WorkflowItem: Sendable, Hashable {
     }
 }
 
-/// Zuletzt gelaufene Ergebnisliste eines Workflows (Einträge oder Fehlertext).
+/// Zuletzt gelaufene Ergebnisliste eines Workflows (Einträge, Abschnitte oder Fehlertext). Nur im Speicher.
 struct WorkflowList: Sendable {
     let id: String
     let query: String
     let items: [WorkflowItem]
     let error: String?
+    var sections: [TranslationSection] = []
+    var url: String? = nil
 }
 
 /// Workflows im Ordner `directory` (0700), je Workflow ein Unterordner (0700) mit `workflow.json` und `script` (0600).

@@ -18,6 +18,7 @@ public enum SearchRoute: Sendable, Hashable {
     case music(String)                    // Musik: aktueller Titel und Befehle, mit Text auch die Mediathek
     case passwords(String)                // Passwort-Manager, Text sucht in Titel, Benutzername, Host
     case dictionary(String)               // Wörterbuch: Definition des Worts aus den lokalen macOS-Wörterbüchern
+    case translate(String, String)        // Übersetzungsdienst (ID, z. B. `deepl`), Rest = Text, nur nach dem Keyword
 }
 
 extension SystemCommand {
@@ -66,7 +67,7 @@ enum Router {
            let r = keyword(s[..<space].lowercased(), rest: trim(s[space...]), cfg, wf) { return r }
         // Workflows mit Ergebnisliste zeigen die Liste ohne Leerzeichen direkt. `clip`, `snip`, `music`, `pass` erst nach
         // dem Leerzeichen: ohne gewinnt die gleichnamige App, Zwischeneingaben laden keine Passwort-Listen.
-        if !t.contains(" "), let w = wf.first(where: { $0.output == .list && $0.keyword.lowercased() == t.lowercased() }) {
+        if !t.contains(" "), let w = wf.first(where: { $0.output.showsRows && $0.keyword.lowercased() == t.lowercased() }) {
             return .workflow(w, "")
         }
         return .standard(t)
@@ -81,6 +82,8 @@ enum Router {
         if let k = mailKeyword(cfg), kw == k.lowercased() { return .mail(rest) }
         if let k = dictionaryKeyword(cfg), kw == k.lowercased() { return .dictionary(rest) }
         if let r = listKeyword(kw, rest: rest, cfg) { return r }
+        // Nach den Passwort- und Verlaufs-Keywords: gleiches Keyword schickt nie Passwort-Eingaben an einen Dienst
+        if let t = Translation.keywords(cfg).first(where: { $0.keyword.lowercased() == kw }) { return .translate(t.id, rest) }
         if let w = wf.first(where: { $0.keyword.lowercased() == kw }) { return .workflow(w, rest) }
         if cfg.isEnabled(feature: "system") {
             for cmd in SystemCommand.allCases {
@@ -152,6 +155,7 @@ enum Router {
         if let kw = contactKeyword(cfg) { out.append((kw, L10n.t("feature.contacts.title"), "person.crop.circle")) }
         if let kw = mailKeyword(cfg) { out.append((kw, L10n.t("feature.mail.title"), "envelope")) }
         if let kw = dictionaryKeyword(cfg) { out.append((kw, L10n.t("feature.dictionary.title"), "character.book.closed")) }
+        for t in Translation.keywords(cfg) { out.append((t.keyword, L10n.t("feature.\(t.id).title"), "translate")) }
         if let kw = musicKeyword(cfg) { out.append((kw, L10n.t("feature.music.title"), "music.note")) }
         if let kw = passKeyword(cfg) { out.append((kw, L10n.t("feature.passwords.title"), "key.fill")) }
         for w in wf { out.append((w.keyword, w.name, "bolt")) }
@@ -203,6 +207,9 @@ enum Router {
         if let kw = dictionaryKeyword(cfg) {
             out.append(KeywordTarget(keyword: kw, item: complete(kw, L10n.t("feature.dictionary.title"), .symbol("character.book.closed"))))
         }
+        for t in Translation.keywords(cfg) {
+            out.append(KeywordTarget(keyword: t.keyword, item: complete(t.keyword, L10n.t("feature.\(t.id).title"), .symbol("translate"))))
+        }
         if let kw = musicKeyword(cfg) {
             out.append(KeywordTarget(keyword: kw, item: complete(kw, L10n.t("feature.music.title"), .symbol("music.note"))))
         }
@@ -215,7 +222,7 @@ enum Router {
         }
         // Ohne Argument führt Enter direkt aus, optional: Enter führt aus, Tab vervollständigt; sonst vervollständigen
         for w in wf {
-            let item = w.needsQuery || w.output == .list ? complete(w.keyword, w.name, .symbol("bolt")) : workflowItem(w)
+            let item = w.needsQuery || w.output.showsRows ? complete(w.keyword, w.name, .symbol("bolt")) : workflowItem(w)
             out.append(KeywordTarget(keyword: w.keyword, item: item))
         }
         if cfg.isEnabled(feature: "system") {
@@ -365,13 +372,17 @@ enum Router {
                                   path: nil, argument: "", action: .autocomplete(w.keyword + " "), icon: .symbol("bolt"))
             return [SearchResult(item: item, score: 2)]
         }
-        if w.output == .list, let list, list.id == w.id, w.liveFilter || list.query == rest {
+        if w.output.showsRows, let list, list.id == w.id, w.liveFilter || list.query == rest {
             if let error = list.error {
                 let item = SearchItem(id: "workflow:" + w.id, kind: .workflow, title: w.name, subtitle: error, path: nil,
                                       argument: rest, action: .workflow(id: w.id, argument: rest), icon: .symbol("exclamationmark.triangle"))
                 return [SearchResult(item: item, score: 2)]
             }
-            if list.items.isEmpty {
+            if w.output == .sections, !list.sections.isEmpty {
+                return Translation.sectionRows(list.sections, url: list.url, idPrefix: "workflow:\(w.id):s", limit: Translation.maxRows)
+                    .enumerated().map { SearchResult(item: $1, score: 2 - 0.001 * Double($0)) }
+            }
+            if w.output == .sections || list.items.isEmpty {
                 let item = SearchItem(id: "workflow:" + w.id, kind: .workflow, title: L10n.t("item.workflow.empty"), subtitle: w.name,
                                       path: nil, argument: rest, action: .workflow(id: w.id, argument: rest), icon: .symbol("bolt"))
                 return [SearchResult(item: item, score: 2)]
@@ -383,7 +394,7 @@ enum Router {
             }
         }
         var item = workflowItem(w, argument: rest)
-        if w.output == .list, w.liveFilter {
+        if w.output.showsRows, w.liveFilter {
             item = SearchItem(id: item.id, kind: .workflow, title: w.name, subtitle: L10n.t("item.workflow.loading"), path: nil,
                               argument: rest, action: item.action, icon: item.icon)
         }
@@ -541,6 +552,39 @@ enum Router {
                               path: nil, argument: again, action: .autocomplete(again), icon: .symbol("magnifyingglass"))
         }
         return [SearchResult(item: item, score: 3)]
+    }
+
+    // MARK: Übersetzung
+
+    /// Zeilen eines Übersetzungsdienstes. Kein Text (unter 2 Zeichen): nichts. `result` nil = Anfrage läuft.
+    /// Text (DeepL): eine Zeile, Titel = Übersetzung, Untertitel = „DeepL, DE→EN-US“, Enter kopiert.
+    /// Abschnitte: je Wortart eine Zeile (siehe `Translation.sectionRows`). Fehler: eine Zeile mit verständlichem Text,
+    /// Enter öffnet bei fehlendem oder ungültigem Schlüssel die Einstellungen, sonst neuer Versuch.
+    static func translation(_ rest: String, keyword: String, title: String, request: TranslationRequest?,
+                            result: Result<TranslationAnswer, TranslationError>?, limit: Int) -> [SearchResult] {
+        guard let request else { return [] }
+        let again = keyword + " " + rest
+        let id = "translate:" + request.provider
+        func note(_ suffix: String, _ t: String, _ sub: String, _ action: ItemAction, _ symbol: String) -> SearchItem {
+            SearchItem(id: id + ":" + suffix, kind: .translation, title: t, subtitle: sub, path: nil, argument: again, action: action,
+                       icon: .symbol(symbol))
+        }
+        let rows: [SearchItem]
+        switch result {
+        case .none:
+            rows = [note("loading", L10n.t("item.translate.loading", ["name": title]), request.text, .autocomplete(again), "translate")]
+        case .failure(let e):
+            rows = [e.needsSettings
+                ? note("error", e.message(title), L10n.t("item.translate.settings"), .openSettings(page: "translation"), "exclamationmark.triangle")
+                : note("error", e.message(title), request.text, .autocomplete(again), "exclamationmark.triangle")]
+        case .success(.text(let t, let source, let target)):
+            rows = [SearchItem(id: id + ":text", kind: .translation, title: t, subtitle: DeepL.subtitle(source: source, target: target),
+                               path: nil, argument: t, action: .copyText(t), icon: .symbol("translate"))]
+        case .success(.sections(let sections, let url)):
+            rows = sections.isEmpty ? [note("none", L10n.t("item.translate.none"), request.text, .autocomplete(again), "translate")]
+                : Translation.sectionRows(sections, url: url, idPrefix: id, limit: min(limit, Translation.maxRows))
+        }
+        return rows.enumerated().map { SearchResult(item: $1, score: 3 - 0.001 * Double($0)) }
     }
 
     // MARK: Musik

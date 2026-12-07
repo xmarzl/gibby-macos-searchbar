@@ -810,6 +810,54 @@ final class GTextField: NSTextField, GFieldLook {
     }
 }
 
+private final class GSecureFieldCell: NSSecureTextFieldCell {
+    override func drawingRect(forBounds rect: NSRect) -> NSRect { gTextRect(rect, font: font) }
+}
+
+/// Sicheres Eingabefeld (Punkte statt Text) im Design von `GTextField`, z. B. für API-Schlüssel.
+@MainActor
+final class GSecureField: NSSecureTextField, GFieldLook {
+    fileprivate var hovering = false {
+        didSet { needsDisplay = true }
+    }
+
+    override class var cellClass: AnyClass? {
+        get { GSecureFieldCell.self }
+        set {}
+    }
+
+    var placeholder: String {
+        get { placeholderAttributedString?.string ?? "" }
+        set { placeholderAttributedString = gPlaceholder(newValue, font) }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        setUpLook(mono: true)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 24) }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func becomeFirstResponder() -> Bool {
+        defer { needsDisplay = true; Tooltip.focus(self, true) }
+        return super.becomeFirstResponder()
+    }
+    override func textDidChange(_ notification: Notification) { super.textDidChange(notification); Tooltip.focus(self, false) }
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        needsDisplay = true
+        Tooltip.focus(self, false)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawLook()
+        super.draw(dirtyRect)
+    }
+}
+
 // MARK: Reiter
 
 /// Reiterleiste: Auswahl als Fläche in Akzentfarbe, die zum neuen Reiter gleitet. Reiter sind so breit wie ihr

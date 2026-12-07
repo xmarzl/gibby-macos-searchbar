@@ -8,7 +8,7 @@ public struct SettingsPage: Sendable, Hashable {
 
     public static let all: [SettingsPage] = [
         "overview", "general", "features", "standard", "files", "websearch", "bookmarks", "calculator", "system", "clipboard",
-        "snippets", "terminal", "workflows", "actions", "contacts", "mail", "dictionary", "music", "passwords",
+        "snippets", "terminal", "workflows", "actions", "contacts", "mail", "dictionary", "translation", "music", "passwords",
         "exclusions", "appearance", "advanced", "info",
     ].map { SettingsPage(id: $0) }
 }
@@ -34,7 +34,7 @@ public struct FeatureInfo: Sendable, Hashable {
     }
 
     /// Alle Kacheln der Übersicht: `all` plus Workflows und Universal Actions (Stufe 8), große Schrift, Passwörter, Mails,
-    /// Wörterbuch, Suchverlauf, Kontakte und Musik (Stufe 9 und 13).
+    /// Wörterbuch, DeepL, Suchverlauf, Kontakte und Musik (Stufe 9 und 13).
     /// `workflows`: alle Workflows, als Keywords zählen nur aktivierte.
     public static func overview(_ config: GibbyConfig, workflows: [Workflow]) -> [FeatureInfo] {
         let wf = workflows.filter { $0.enabled && !$0.keyword.isEmpty }.map(\.keyword)
@@ -45,6 +45,7 @@ public struct FeatureInfo: Sendable, Hashable {
             info("passwords", [config.passwords.keyword], [config.passwords.keyword, config.passwords.keyword + " mail"], "passwords", config),
             info("mail", [config.mail.keyword], [config.mail.keyword + " rechnung"], "mail", config),
             info("dictionary", [config.dictionary.keyword], [config.dictionary.keyword + " haus"], "dictionary", config),
+            info("deepl", [config.deepl.keyword], [config.deepl.keyword + " guten Tag"], "translation", config),
             info("history", ["↑"], ["↑"], "advanced", config),
             info("contacts", [config.contacts.keyword], ["anna", config.contacts.keyword + " anna@"], "contacts", config),
             info("music", [config.music.keyword], [config.music.keyword, config.music.keyword + " jazz"], "music", config),

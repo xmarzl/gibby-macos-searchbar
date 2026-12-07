@@ -159,6 +159,26 @@ Eigener macOS-Launcher. Suchleiste per Hotkey steuert den Mac.
 - An: stilles Installieren nach dem Schließen der Leiste wie bisher. Die Zustimmung liegt nur im Speicher, nie in der Config.
 - Bestandsinstallationen: das bisher stille Updaten endet mit dieser Version, bis der Schalter an ist.
 
+## Umgesetzt: Übersetzung, DeepL, Abschnitte (P54)
+
+- Einstellungsseite „Übersetzung“ (Seitenleiste, en „Translation“): je Dienst ein Abschnitt mit Schalter, Keyword und Beispielen.
+  - „Wörterbuch“: Funktion, Keyword `define`, Texte und Suchbegriffe wie bisher (alte Seite „Wörterbuch“ entfällt, `gibby wörterbuch` und die Seiten-ID `dictionary` führen hierher).
+  - „DeepL“: Schalter (Standard aus, Tooltip mit Datenschutzhinweis), Keyword `deepl`, API-Schlüssel (sicheres Feld, „Schlüssel entfernen“), Standard-Zielsprache (DeepL-Zielsprachen, Standard Deutsch).
+  - Weitere Dienste kommen als weiterer Abschnitt dazu (`TranslationPage.services`).
+- Trefferzeilen gegliederter Antworten (`TranslationSection { title, items }`): je Wortart eine Zeile, Titel = Einträge kommagetrennt, Untertitel = Gruppe („Verben“), Reihenfolge des Dienstes, höchstens 10 Zeilen je Dienst.
+  - Enter kopiert den Titel; `⌘→`: „Alle kopieren“, jede Übersetzung einzeln, „Im Browser öffnen“ (falls der Dienst eine Seite hat).
+  - Dienste über `TranslationProvider` (Fake im Selbsttest). Anfrage nur nach dem Keyword, ab 2 Zeichen, 400 ms nach der letzten Eingabe, eigene Queue, neuere Eingabe bricht ab; nichts gespeichert, nichts gelernt, nicht im Suchverlauf, nie in Vorschlägen.
+- DeepL über die offizielle REST-API: `POST /v2/translate`, Header `Authorization: DeepL-Auth-Key <key>`, JSON-Body `text`, `target_lang` (Quellsprache automatisch). Schlüssel mit Endung `:fx` -> `api-free.deepl.com`, sonst `api.deepl.com`.
+  - `deepl guten Tag` übersetzt in die Standard-Zielsprache, `deepl en: guten Tag` (bekannter DeepL-Sprachcode + Doppelpunkt) wählt die Zielsprache für diesen Aufruf.
+  - Zeile: Titel = Übersetzung, Untertitel „DeepL, DE→EN-US“; Enter kopiert, `⌘→` einfügen in die vorige App, groß anzeigen (`⌘L`).
+  - Fehler als Zeile (de/en): kein Schlüssel, Schlüssel ungültig (403), Kontingent erschöpft (456), zu viele Anfragen (429), keine Verbindung. Schlüsselfehler: Enter öffnet Einstellungen > Übersetzung.
+  - Schlüssel nur im Schlüsselbund (generisches Passwort, Dienst `gibby.deepl`, Zugriffsliste der anlegenden App). Beim Lesen verworfen, wenn Kennung und Beschriftung nicht von gibby stammen; Lesen ohne Systemdialog. Nie in `config.json`, Logs, Argumenten oder Umgebung.
+  - Flüchtige URL-Sitzung (kein Cache, keine Cookies), Zeitbudget 8 s.
+  - Nie an DeepL: Eingaben nach dem Passwort- oder Zwischenablage-Keyword (gleiches Keyword gewinnt immer für diese), das Entsperrfeld, die Zwischenablage.
+- Workflow-Ausgabe „Abschnitte (JSON)“ (`output: "sections"`): Skript gibt `{"sections":[{"title":"Verben","items":["jump","bounce"]}]}` aus, optional `"url"` (http/https). Zeilen wie oben, Live-Filter möglich.
+  - Abgelehnt mit Meldung: kein gültiges JSON, über 64 KB, mehr als 20 Abschnitte, mehr als 50 Einträge in einem Abschnitt.
+  - So lassen sich eigene Skripte (z. B. ein privater Wörterbuch-Befehl mit `--json`) anbinden, ohne Code im Repo.
+
 ## Sicherheit
 
 - Signatur mit Hardened Runtime, Entitlements nur Apple Events und Kontakte (`Resources/gibby.entitlements`), Prüfung mit `scripts/check-signing.sh`.
