@@ -27,12 +27,14 @@ enum Actions {
     static func run(_ action: ItemAction) -> ActionOutcome {
         switch action {
         case .openApp(let path), .openFile(let path):
-            return NSWorkspace.shared.open(URL(fileURLWithPath: path)) ? .close(restoreFocus: false) : .failed(.text(L10n.t("app.action.openFailed")))
+            open(URL(fileURLWithPath: path), name: "open", failure: .text(L10n.t("app.action.openFailed")))
+            return .close(restoreFocus: false)
         case .revealFile(let path):
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
             return .close(restoreFocus: false)
         case .openURL(let s):
-            guard let url = URL(string: s), NSWorkspace.shared.open(url) else { return .failed(.text(L10n.t("app.action.invalidURL"))) }
+            guard let url = URL(string: s) else { return .failed(.text(L10n.t("app.action.invalidURL"))) }
+            open(url, name: "openURL", failure: .text(L10n.t("app.action.invalidURL")))
             return .close(restoreFocus: false)
         case .translation(let row):
             return run(.copyText(row.text))
@@ -76,8 +78,12 @@ enum Actions {
 
     /// In Apple Mail öffnen: `message://` mit Message-ID; ohne ID (oder wenn das nicht klappt) die emlx-Datei im Finder zeigen.
     private static func mail(_ m: MailMessage) -> ActionOutcome {
-        if let s = m.url, let url = URL(string: s), NSWorkspace.shared.open(url) { return .close(restoreFocus: false) }
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: m.path)])
+        let file = URL(fileURLWithPath: m.path)
+        if let s = m.url, let url = URL(string: s) {
+            open(url, name: "mail") { DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting([file]) } }
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+        }
         return .close(restoreFocus: false)
     }
 
@@ -155,10 +161,8 @@ enum Actions {
         }
         switch cmd {
         case .screensaver:
-            guard NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Library/CoreServices/ScreenSaverEngine.app")) else {
-                log.info("screensaver failed")
-                return .failed(.text(L10n.t("action.failed", ["error": "ScreenSaverEngine"])))
-            }
+            open(URL(fileURLWithPath: "/System/Library/CoreServices/ScreenSaverEngine.app"), name: "screensaver",
+                 failure: .text(L10n.t("action.failed", ["error": "ScreenSaverEngine"])))
         case .showTrash:
             script("showTrash", "tell application \"Finder\"\nactivate\nopen trash\nend tell", app: "Finder")
         case .emptyTrash:
@@ -303,6 +307,28 @@ enum Actions {
         }
         log.info("\(name, privacy: .public) exit \(status, privacy: .public) error \(ActionLog.errorNumber(output), privacy: .public) output \(ActionLog.clip(output), privacy: .private)")
         return (status, output)
+    }
+
+    /// Eigene Schlange für das Öffnen: LaunchServices kann lange blockieren (gemessen 11.12.2026: über 90 s im
+    /// Sandbox-Aufruf). Der Hauptthread wartet deshalb nie darauf, die Leiste schließt sofort.
+    nonisolated private static let openQueue = DispatchQueue(label: "local.gibby.open", qos: .userInitiated, attributes: .concurrent)
+
+    /// App, Datei oder Adresse abseits des Hauptthreads öffnen. Fehlschlag: `onFailure`, sonst Meldung `failure` über `didFail`.
+    nonisolated static func open(_ url: URL, with app: URL? = nil, name: String, failure: ActionFailure? = nil,
+                                 onFailure: (@Sendable () -> Void)? = nil) {
+        openQueue.async {
+            let done: @Sendable (NSRunningApplication?, Error?) -> Void = { _, error in
+                guard let error else { return }
+                log.info("\(name, privacy: .public) failed \(ActionLog.clip(error.localizedDescription), privacy: .private)")
+                if let onFailure { onFailure() } else if let failure { report(failure) }
+            }
+            let config = NSWorkspace.OpenConfiguration()
+            if let app {
+                NSWorkspace.shared.open([url], withApplicationAt: app, configuration: config, completionHandler: done)
+            } else {
+                NSWorkspace.shared.open(url, configuration: config, completionHandler: done)
+            }
+        }
     }
 
     /// Meldung einer gerade vom Nutzer ausgelösten Aktion, von jedem Thread aus.

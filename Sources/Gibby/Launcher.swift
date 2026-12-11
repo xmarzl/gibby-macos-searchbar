@@ -20,6 +20,9 @@ final class LauncherPanel: NSPanel {
     }
 }
 
+/// Trägt ein fertig geladenes Icon vom Lade-Thread zum Hauptthread; danach fasst nur noch der Hauptthread es an.
+private struct IconBox: @unchecked Sendable { let image: NSImage }
+
 @MainActor
 final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private let engine: SearchEngine
@@ -56,6 +59,9 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     private var selectedText: SelectionRead?
     private var anchor = NSPoint.zero // midX, Oberkante des Panels
     private var iconCache = LRUCache<String, NSImage>(capacity: 200)
+    /// Icons, die gerade im Hintergrund geladen werden (Schlüssel wie im Cache).
+    private var iconsLoading: Set<String> = []
+    private static let iconQueue = DispatchQueue(label: "local.gibby.icons", qos: .userInitiated)
     private let favicons = FaviconLoader()
     private var lastIndex = Date.distantPast
     private var updateAvailable = false
@@ -95,7 +101,9 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     private var healFailed = false
     private static let panelLog = Logger(subsystem: "local.gibby", category: "panel")
     private static let behavior: NSWindow.CollectionBehavior =
-        [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .ignoresCycle]
+    /// Nur für den Moment des Zeigens: holt das Fenster sicher auf den aktiven Space (siehe `show`).
+    private static let showBehavior: NSWindow.CollectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
     /// Letzter Fehlschlag der Prüfung (Einstellungen > Info), Schlüssel in den Benutzer-Defaults.
     static let lastFailureAtKey = "panelHealth.lastFailureAt"
     static let lastFailureCauseKey = "panelHealth.lastFailureCause"
@@ -292,9 +300,16 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         rows.forEach { $0.setHovered(false) }
         refresh()
         panel.alphaValue = 0
+        // Löst macOS einen Vollbild-Space auf, hängt ein Fenster „auf allen Spaces“ danach nur noch am Schreibtisch und
+        // bleibt auf älteren Vollbild-Spaces unsichtbar (gemessen 10.12.2026, macOS 27.2). Vor dem Zeigen gesetzt holt
+        // `moveToActiveSpace` es auf den aktiven Space; danach wieder auf allen Spaces. Am sichtbaren Fenster wirkt es nicht.
+        panel.collectionBehavior = Self.showBehavior
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
         panel.makeFirstResponder(input)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { [weak self] in
+            MainActor.assumeIsolated { self?.panel.collectionBehavior = Self.behavior }
+        }
         if !query.isEmpty { complete(query) }
         animateIn()
         scheduleHealthChecks()
@@ -517,7 +532,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         }
         switch item.icon {
         case .file(let path):
-            return cached("f:" + path) { NSWorkspace.shared.icon(forFile: path) }
+            return fileIcon("f:" + path, path: path)
         case .symbol(let name):
             return cached("s:" + name) { NSImage(systemSymbolName: name, accessibilityDescription: nil) }
         case .terminal:
@@ -544,6 +559,25 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
             return Thumbnails.shared.image(path, points: theme.iconSize) { [weak self] in self?.refresh() }
                 ?? cached("s:photo") { NSImage(systemSymbolName: "photo", accessibilityDescription: nil) }
         }
+    }
+
+    /// Datei- und App-Icon abseits des Hauptthreads laden: der Icon-Dienst kann sekundenlang blockieren (gemessen
+    /// 11.12.2026: 5 s). Bis es da ist, bleibt der Platz leer; danach zeichnet `refresh` die Zeile neu.
+    private func fileIcon(_ key: String, path: String) -> NSImage? {
+        if let hit = iconCache.value(for: key) { return hit }
+        guard iconsLoading.insert(key).inserted else { return nil }
+        Self.iconQueue.async {
+            let box = IconBox(image: NSWorkspace.shared.icon(forFile: path))
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { [weak self] in
+                    guard let self else { return }
+                    self.iconsLoading.remove(key)
+                    self.iconCache.set(box.image, for: key)
+                    if self.panel.isVisible { self.refresh() }
+                }
+            }
+        }
+        return nil
     }
 
     private func cached(_ key: String, _ make: () -> NSImage?) -> NSImage? {
@@ -1037,8 +1071,8 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         case .open: finish(Actions.run(.openFile(path: value)))
         case .openWith: showApps()
         case .openWithApp(let app):
-            NSWorkspace.shared.open([URL(fileURLWithPath: value)], withApplicationAt: URL(fileURLWithPath: app),
-                                    configuration: NSWorkspace.OpenConfiguration())
+            Actions.open(URL(fileURLWithPath: value), with: URL(fileURLWithPath: app), name: "openWith",
+                         failure: .text(L10n.t("app.action.openFailed")))
             hide(restoreFocus: false)
         case .reveal: finish(Actions.run(.revealFile(path: value)))
         case .copyPath, .copy, .copyURL: finish(Actions.run(.copyText(value)))
