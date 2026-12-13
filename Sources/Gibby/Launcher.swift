@@ -94,8 +94,11 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     private var healRaised = false
     private var healFailed = false
     private static let panelLog = Logger(subsystem: "local.gibby", category: "panel")
+    /// `moveToActiveSpace` statt `canJoinAllSpaces`: Die Leiste springt bei jedem Anzeigen auf den aktiven Space.
+    /// Mit `canJoinAllSpaces` blieb sie auf einem später entstandenen Vollbild-Space (Firefox im Vollbild) unsichtbar
+    /// (Log: `cause=offSpace`, `space=0`).
     private static let behavior: NSWindow.CollectionBehavior =
-        [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        [.moveToActiveSpace, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     /// Letzter Fehlschlag der Prüfung (Einstellungen > Info), Schlüssel in den Benutzer-Defaults.
     static let lastFailureAtKey = "panelHealth.lastFailureAt"
     static let lastFailureCauseKey = "panelHealth.lastFailureCause"
@@ -344,11 +347,10 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
             case .raiseLevel:
                 healRaised = true
                 panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.assistiveTechHighWindow)))
-                // Auf den aktiven Space holen (die Leiste kann an einem Vollbild-Space hängen), dann wieder auf allen Spaces
-                panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
+                // Auf den aktiven Space holen (die Leiste kann an einem Vollbild-Space hängen)
+                panel.collectionBehavior = Self.behavior
                 panel.orderFrontRegardless()
                 panel.makeKey()
-                panel.collectionBehavior = Self.behavior
                 Self.panelLog.notice("panel step raise level=\(self.panel.level.rawValue, privacy: .public) space=\(self.panel.isOnActiveSpace ? 1 : 0, privacy: .public)")
             case .activate:
                 NSApp.activate(ignoringOtherApps: true)
