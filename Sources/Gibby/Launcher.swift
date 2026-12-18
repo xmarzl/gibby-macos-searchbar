@@ -276,7 +276,10 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         previousApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
         // Vor dem Aktivieren der Leiste, solange die vorige App ihre Markierung noch zeigt
         if previousApp != nil { selectedText = SelectionReader.readIfNeeded(engine.workflows.items) }
-        if Date().timeIntervalSince(lastIndex) > 60 { reindex() }
+        if Date().timeIntervalSince(lastIndex) > 60 {
+            reindex()
+            if ConfigStore.shared.config.fileSearch.showHidden { HiddenIndex.refreshHome() }
+        }
         leaveUnlock()
         input.stringValue = ""
         historyIndex = nil

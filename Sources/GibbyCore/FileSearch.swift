@@ -1,5 +1,6 @@
 import CoreServices
 import Foundation
+import UniformTypeIdentifiers
 
 public enum FileScope: String, Sendable, Hashable { case open, find, content, tags }
 
@@ -18,7 +19,8 @@ enum FileSearch {
     static let timeout: TimeInterval = 2
 
     static func search(_ scope: FileScope, _ text: String, limit: Int, excludedKinds: [String],
-                       exclusions: Exclusions = Exclusions(), isCancelled: () -> Bool = { false }) -> [SearchResult] {
+                       exclusions: Exclusions = Exclusions(), showHidden: Bool = false,
+                       isCancelled: () -> Bool = { false }) -> [SearchResult] {
         let words = text.split(separator: " ").map(String.init)
         guard !words.isEmpty, limit > 0 else { return [] }
         let attr: String = switch scope {
@@ -52,6 +54,16 @@ enum FileSearch {
                 score = (Matcher.cheap(q, n) ?? Matcher.subsequence(q, n) ?? 0) - 0.0001 * Double(path.utf8.count)
             }
             out.append(SearchResult(item: Self.item(path, scope, home: home), score: score))
+        }
+        if showHidden, scope == .open || scope == .find, !isCancelled() {
+            let seen = Set(out.map(\.item.id))
+            for path in HiddenSearch.search(words, root: home, exclusions: exclusions) where !seen.contains(path) {
+                if !excluded.isEmpty, let t = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentTypeKey]).contentType?.identifier,
+                   excluded.contains(t) { continue }
+                let n = NormalizedName(String((path as NSString).lastPathComponent.drop { $0 == "." }))
+                let score = (Matcher.cheap(q, n) ?? Matcher.subsequence(q, n) ?? 0) - 0.0001 * Double(path.utf8.count)
+                out.append(SearchResult(item: Self.item(path, scope, home: home), score: score))
+            }
         }
         out.sort { $0.score > $1.score }
         return Array(out.prefix(limit))

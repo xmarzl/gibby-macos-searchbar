@@ -144,6 +144,8 @@ final class FileSearchPage: FormPage {
         section(S("files.results"))
         row(S("files.limit"), binder.number(1...200, { $0.fileSearch.resultLimit }, { $0.fileSearch.resultLimit = $1 }),
             icon: SettingsStyle.badge("list.number", .systemBlue, size: 22), hint: S("files.limit.hint"), terms: "Limit")
+        row(S("files.hidden"), binder.toggle(\.fileSearch.showHidden), icon: SettingsStyle.badge("eye.fill", .systemIndigo, size: 22),
+            hint: S("files.hidden.hint"), terms: "showHidden")
         row(S("files.kinds"), binder.text(width: 240,
             { $0.fileSearch.excludedKinds.joined(separator: ", ") },
             { c, s in

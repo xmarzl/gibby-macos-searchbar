@@ -20,7 +20,7 @@ enum PathListing {
     static func applies(_ scope: FileScope, _ text: String) -> Bool { (scope == .open || scope == .find) && isPath(text) }
 
     static func list(_ scope: FileScope, _ text: String, keyword: String, exclusions: Exclusions, limit: Int,
-                     isCancelled: () -> Bool = { false }) -> [SearchResult] {
+                     showHidden: Bool = false, isCancelled: () -> Bool = { false }) -> [SearchResult] {
         // "~" allein = Home
         let typed = text == "~" ? "~/" : text
         guard let slash = typed.lastIndex(of: "/") else { return [] }
@@ -48,7 +48,7 @@ enum PathListing {
 
     /// Passende Namen (höchstens `maxEntries`), nil bei Fehler, Timeout oder noch hängendem Lesen desselben Ordners.
     /// Versteckte nur mit Punkt-Präfix.
-    static func read(_ dir: String, _ prefix: String) -> [String]? {
+    static func read(_ dir: String, _ prefix: String, showHidden: Bool = false) -> [String]? {
         guard reading.withLock({ $0.insert(dir).inserted }) else { return nil }
         let box = ReadBox()
         let done = DispatchSemaphore(value: 0)
@@ -62,7 +62,7 @@ enum PathListing {
                 var names: [String] = []
                 while names.count < maxEntries, let u = e.nextObject() as? URL {
                     let n = u.lastPathComponent
-                    if (prefix.hasPrefix(".") || !n.hasPrefix(".")) && (prefix.isEmpty || n.lowercased().hasPrefix(prefix)) {
+                    if (showHidden || prefix.hasPrefix(".") || !n.hasPrefix(".")) && (prefix.isEmpty || n.lowercased().hasPrefix(prefix)) {
                         names.append(n)
                     }
                 }

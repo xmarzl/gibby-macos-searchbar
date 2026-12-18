@@ -50,6 +50,7 @@ public final class SearchEngine: @unchecked Sendable {
         let onUpdate: @Sendable ([SearchResult]) -> Void
         /// Gesetzt bei Pfad-Eingabe (open/find): Keyword für die Vervollständigung.
         var pathKeyword: String? = nil
+        var showHidden = false
     }
 
     static let recentLimit = 10
@@ -432,7 +433,8 @@ public final class SearchEngine: @unchecked Sendable {
             let path = PathListing.applies(scope, text)
             req = FileRequest(token: token, scope: scope, text: text, limit: min(limit, cfg.fileSearch.resultLimit),
                               excludedKinds: cfg.fileSearch.excludedKinds, exclusions: cfg.exclusions, base: [], onUpdate: onUpdate,
-                              pathKeyword: path ? (scope == .find ? cfg.fileSearch.find.keyword : cfg.fileSearch.open.keyword) : nil)
+                              pathKeyword: path ? (scope == .find ? cfg.fileSearch.find.keyword : cfg.fileSearch.open.keyword) : nil,
+                              showHidden: cfg.fileSearch.showHidden)
         } else if let scope = suggestScope(r, cfg) {
             req = FileRequest(token: token, scope: scope, text: "", limit: limit, excludedKinds: cfg.fileSearch.excludedKinds,
                               exclusions: cfg.exclusions, base: base, onUpdate: onUpdate)
@@ -449,13 +451,13 @@ public final class SearchEngine: @unchecked Sendable {
             guard let r = files.withLock({ f -> FileRequest? in defer { f.pending = nil }; return f.pending }),
                   !r.token.isCancelled else { return }
             let found = if let kw = r.pathKeyword {
-                PathListing.list(r.scope, r.text, keyword: kw, exclusions: r.exclusions, limit: r.limit,
+                PathListing.list(r.scope, r.text, keyword: kw, exclusions: r.exclusions, limit: r.limit, showHidden: r.showHidden,
                                  isCancelled: { r.token.isCancelled })
             } else if r.text.isEmpty {
                 SearchEngine.recentFiles(r, isCancelled: { r.token.isCancelled })
             } else {
                 FileSearch.search(r.scope, r.text, limit: r.limit, excludedKinds: r.excludedKinds,
-                                  exclusions: r.exclusions, isCancelled: { r.token.isCancelled })
+                                  exclusions: r.exclusions, showHidden: r.showHidden, isCancelled: { r.token.isCancelled })
             }
             if !r.token.isCancelled { r.onUpdate(found) }
         }

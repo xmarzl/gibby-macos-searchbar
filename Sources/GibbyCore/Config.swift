@@ -305,13 +305,15 @@ public struct FileSearchConfig: Codable, Sendable, Hashable {
     /// Leertaste oder `'` als erstes Zeichen = open
     public var quickSpace = true
     public var resultLimit = 40
+    /// Versteckte Dateien (Punkt-Namen) in open/find zeigen. Spotlight kennt sie nicht, gibby scannt `~` im Hintergrund.
+    public var showHidden = true
     /// Ausgeschlossene Inhaltstypen (UTI, z. B. "com.apple.mail.emlx")
     public var excludedKinds: [String] = []
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case open, find, content = "in", tags, quickSpace, resultLimit, excludedKinds
+        case open, find, content = "in", tags, quickSpace, resultLimit, showHidden, excludedKinds
     }
 
     public init(from decoder: Decoder) throws {
@@ -323,6 +325,7 @@ public struct FileSearchConfig: Codable, Sendable, Hashable {
         tags = try c.value(.tags, d.tags)
         quickSpace = try c.value(.quickSpace, d.quickSpace)
         resultLimit = try c.value(.resultLimit, d.resultLimit)
+        showHidden = try c.value(.showHidden, d.showHidden)
         excludedKinds = try c.value(.excludedKinds, d.excludedKinds)
     }
 }
