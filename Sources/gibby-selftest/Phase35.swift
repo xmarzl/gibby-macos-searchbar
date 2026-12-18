@@ -52,7 +52,11 @@ import GibbyCore
         let real = SearchEngine(config: .default)
         let u = Updates()
         _ = real.searchAsync("leo hase", limit: 9) { u.add($0) }
-        let hits = u.done.wait(timeout: .now() + 30) == .success ? u.list.last ?? [] : []
+        var hits: [SearchResult] = []
+        for _ in 0..<150 where !hits.contains(where: { $0.item.title.hasPrefix("hare") }) {   // bis zu 30 s
+            Thread.sleep(forTimeInterval: 0.2)
+            hits = u.list.last ?? []
+        }
         check(hits.contains { $0.item.title.hasPrefix("hare") }, "p35: leo hase -> hare (\(hits.map(\.item.title)))")
     } else {
         print("skip p35: Workflow leo nicht eingetragen")
