@@ -79,17 +79,31 @@ final class Updater {
         }
     }
 
+    /// Schalter „ohne Nachfrage“, bei ad-hoc signierter App ohne Wirkung.
+    private var autoInstall: Bool {
+        UpdatePolicy.autoInstallAllowed(switchOn: ConfigStore.shared.config.autoInstallUpdates, adhoc: Self.isAdhoc)
+    }
+
+    private nonisolated static var isAdhoc: Bool {
+        var code: SecCode?, staticCode: SecStaticCode?, info: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any] else { return false }
+        return ((dict[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0) & SecCodeSignatureFlags.adhoc.rawValue != 0
+    }
+
     /// Darf das wartende Update eingespielt werden (Zustimmung oder Schalter an)?
     private func mayStart() -> Bool {
         guard let s = staged else { return false }
-        return UpdatePolicy.step(s.pending, autoInstall: ConfigStore.shared.config.autoInstallUpdates, now: Date()) == .install
+        return UpdatePolicy.step(s.pending, autoInstall: autoInstall, now: Date()) == .install
     }
 
     /// Status zum wartenden Update: bereit (Nachfrage), verfügbar (wird eingespielt) oder verworfen.
     private func advance() {
         guard let s = staged else { return }
         let v = s.pending.version
-        switch UpdatePolicy.step(s.pending, autoInstall: ConfigStore.shared.config.autoInstallUpdates, now: Date()) {
+        switch UpdatePolicy.step(s.pending, autoInstall: autoInstall, now: Date()) {
         case .install: status = .available(v)
         case .ask: status = .ready(v)
         case .discard:
@@ -133,7 +147,7 @@ final class Updater {
                 guard UpdatePolicy.shouldLoad(latest, pending: staged?.pending) else { advance(); return }
                 discard()
                 status = .available(latest)
-                // Ohne stabile Signatur (ad-hoc) kein automatisches Update, nur der Hinweis
+                // Ohne Signatur kein Update, nur der Hinweis
                 guard let requirement = Self.ownRequirement() else { return }
                 // Erst nach bestandener Prüfung (Prüfsumme, Zip, Signatur) wartet das Bundle und wird angeboten
                 let app = try await Self.download(latest, requirement: requirement)
@@ -161,7 +175,7 @@ final class Updater {
         return data
     }
 
-    /// Requirement aus Identifier und Leaf-Zertifikat der laufenden App, nil bei ad-hoc oder fehlender Signatur.
+    /// Requirement aus Identifier und Leaf-Zertifikat der laufenden App (ad-hoc: nur Identifier), nil bei fehlender Signatur.
     private nonisolated static func ownRequirement() -> String? {
         var code: SecCode?, staticCode: SecStaticCode?, info: CFDictionary?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code,

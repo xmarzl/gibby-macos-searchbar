@@ -8,13 +8,19 @@ public enum UpdatePolicy {
     public static let installDelay: TimeInterval = 3
 
     /// Code-Requirement, das ein neues Bundle erfüllen muss: gleicher Identifier und gleiches Signatur-Zertifikat
-    /// (SHA-1 des Leaf-Zertifikats) wie die laufende App. nil = kein automatisches Update, nur Hinweis
-    /// (ad-hoc signiert, fremder Identifier oder kein Zertifikat).
+    /// (SHA-1 des Leaf-Zertifikats) wie die laufende App. nil = kein Update (fremder Identifier oder kein Zertifikat).
+    /// Ad-hoc signiert (kein Zertifikat zum Festnageln): nur der Identifier. Das Update läuft dann nie von selbst,
+    /// sondern nur nach Klick auf „Jetzt installieren“ (`autoInstallAllowed`).
     public static func requirement(identifier: String?, leafSHA1: [UInt8]?, adhoc: Bool) -> String? {
-        guard !adhoc, identifier == Self.identifier, let leaf = leafSHA1, leaf.count == 20 else { return nil }
+        guard identifier == Self.identifier else { return nil }
+        if adhoc { return "identifier \"\(Self.identifier)\"" }
+        guard let leaf = leafSHA1, leaf.count == 20 else { return nil }
         let hex = leaf.map { String(format: "%02x", $0) }.joined()
         return "identifier \"\(Self.identifier)\" and certificate leaf = H\"\(hex)\""
     }
+
+    /// Automatisches Einspielen (Schalter „ohne Nachfrage“) gilt nur mit Zertifikat; ad-hoc immer erst nach Klick.
+    public static func autoInstallAllowed(switchOn: Bool, adhoc: Bool) -> Bool { switchOn && !adhoc }
 
     /// Einspielen beendet die App: nur bei geschlossener Leiste und wenn nichts läuft (Einfügen, Workflow,
     /// Passwortabruf, Geheimnis in der Zwischenablage).

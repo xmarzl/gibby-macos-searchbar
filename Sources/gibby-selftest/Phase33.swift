@@ -142,7 +142,7 @@ import GibbyCore
     } else {
         check(false, "p33: install(…) gefunden")
     }
-    check(updater.contains("UpdatePolicy.step(s.pending, autoInstall: ConfigStore.shared.config.autoInstallUpdates")
+    check(updater.contains("UpdatePolicy.step(s.pending, autoInstall: autoInstall") && updater.contains("switchOn: ConfigStore.shared.config.autoInstallUpdates")
           && !updater.contains("approved = ConfigStore"), "p33: Zustimmung nie aus der Config, nur der Schalter selbst")
     check(updater.contains("withTimeInterval: UpdatePolicy.pendingLifetime") && updater.contains("removeItem(at: s.app"),
           "p33: unbestätigtes Bundle wird nach 24 h gelöscht")
