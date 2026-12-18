@@ -45,4 +45,16 @@ import GibbyCore
     check(none.isEmpty, "p35: showHidden aus -> keine versteckten Treffer")
     try? fm.removeItem(at: hid)
     for d in [dir, offDir, home] { try? fm.removeItem(at: d) }
+
+    // Echter Workflow leo (nur wenn eingetragen): „leo hase“ -> hare, live von LEO
+    let leo = EngineConfig.default.dataDirectory.appendingPathComponent("workflows/leo/workflow.json")
+    if fm.fileExists(atPath: leo.path) {
+        let real = SearchEngine(config: .default)
+        let u = Updates()
+        _ = real.searchAsync("leo hase", limit: 9) { u.add($0) }
+        let hits = u.done.wait(timeout: .now() + 30) == .success ? u.list.last ?? [] : []
+        check(hits.contains { $0.item.title.hasPrefix("hare") }, "p35: leo hase -> hare (\(hits.map(\.item.title)))")
+    } else {
+        print("skip p35: Workflow leo nicht eingetragen")
+    }
 }
