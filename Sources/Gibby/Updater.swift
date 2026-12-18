@@ -79,7 +79,7 @@ final class Updater {
         }
     }
 
-    /// Schalter „ohne Nachfrage“, bei ad-hoc signierter App ohne Wirkung.
+    /// Schalter „ohne Nachfrage“ (gilt auch bei ad-hoc signierter App).
     private var autoInstall: Bool {
         UpdatePolicy.autoInstallAllowed(switchOn: ConfigStore.shared.config.autoInstallUpdates, adhoc: Self.isAdhoc)
     }

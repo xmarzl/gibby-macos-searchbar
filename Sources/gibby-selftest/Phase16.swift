@@ -26,8 +26,8 @@ import os
     check(UpdatePolicy.requirement(identifier: "local.gibby", leafSHA1: nil, adhoc: true) == "identifier \"local.gibby\""
           && UpdatePolicy.requirement(identifier: "other", leafSHA1: nil, adhoc: true) == nil
           && UpdatePolicy.requirement(identifier: "local.gibby", leafSHA1: nil, adhoc: false) == nil
-          && !UpdatePolicy.autoInstallAllowed(switchOn: true, adhoc: true) && UpdatePolicy.autoInstallAllowed(switchOn: true, adhoc: false),
-          "Update: ad-hoc signiert -> nur Identifier, Einspielen nur nach Klick, nie automatisch")
+          && UpdatePolicy.autoInstallAllowed(switchOn: true, adhoc: true) && !UpdatePolicy.autoInstallAllowed(switchOn: false, adhoc: true),
+          "Update: ad-hoc signiert -> nur Identifier, Schalter „ohne Nachfrage“ gilt auch hier")
     check(UpdatePolicy.requirement(identifier: "com.example.other", leafSHA1: leaf, adhoc: false) == nil
           && UpdatePolicy.requirement(identifier: "local.gibby", leafSHA1: [1, 2], adhoc: false) == nil,
           "Update: fremder Identifier oder kaputter Hash -> kein Update")

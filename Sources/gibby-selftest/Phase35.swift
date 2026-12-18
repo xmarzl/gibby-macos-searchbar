@@ -46,18 +46,11 @@ import GibbyCore
     try? fm.removeItem(at: hid)
     for d in [dir, offDir, home] { try? fm.removeItem(at: d) }
 
-    // Echter Workflow leo (nur wenn eingetragen): „leo hase“ -> hare, live von LEO
+    // Workflow leo (nur wenn eingetragen): Route und Platzhalter. Kein Aufruf von LEO im Test (Netz, Höflichkeit, Sperre).
     let leo = EngineConfig.default.dataDirectory.appendingPathComponent("workflows/leo/workflow.json")
     if fm.fileExists(atPath: leo.path) {
         let real = SearchEngine(config: .default)
-        let u = Updates()
-        _ = real.searchAsync("leo hase", limit: 9) { u.add($0) }
-        var hits: [SearchResult] = []
-        for _ in 0..<150 where !hits.contains(where: { $0.item.title.hasPrefix("hare") }) {   // bis zu 30 s
-            Thread.sleep(forTimeInterval: 0.2)
-            hits = u.list.last ?? []
-        }
-        check(hits.contains { $0.item.title.hasPrefix("hare") }, "p35: leo hase -> hare (\(hits.map(\.item.title)))")
+        check(real.search("leo hase", limit: 9).first?.item.id.contains("leo") == true, "p35: leo hase -> Workflow-Treffer (\(real.search("leo hase", limit: 9).map(\.item.id)))")
     } else {
         print("skip p35: Workflow leo nicht eingetragen")
     }
