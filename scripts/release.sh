@@ -71,7 +71,7 @@ swift build -c release >/dev/null || die "swift build fehlgeschlagen"
 BIN="$(swift build -c release --show-bin-path)"
 for m in core calc config files; do
   echo "== selftest $m"
-  "$BIN/gibby-selftest" "$m" >/dev/null || die "Selftest $m fehlgeschlagen"
+  "$BIN/gibby-selftest" "$m" >"$BACKUP/selftest.log" || { grep '^FAIL' "$BACKUP/selftest.log" >&2 || true; die "Selftest $m fehlgeschlagen"; }
 done
 echo "== gibby-bench"
 "$BIN/gibby-bench" >/dev/null || die "gibby-bench fehlgeschlagen (p99 zu hoch)"
