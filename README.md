@@ -329,7 +329,7 @@ On first launch (once after installing, and once after updating from an older ve
 
 | Keys | In the search bar |
 |---|---|
-| <kbd>⌥</kbd> <kbd>Space</kbd> | Open or close the bar (change it under Settings > General) |
+| <kbd>⌥</kbd> <kbd>Space</kbd> | Open or close the bar on the current space (change it under Settings > General). Input you did not run is back, selected, so typing replaces it |
 | <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>V</kbd> | Open the clipboard history (when it is on) |
 | <kbd>Return</kbd> | Open, run, paste or copy the selected result |
 | <kbd>⌘</kbd> <kbd>Return</kbd> | Reveal in Finder (apps, files, mails), copy without pasting (clipboard, snippets), copy the username (passwords) |

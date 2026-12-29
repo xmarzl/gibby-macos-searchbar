@@ -377,6 +377,17 @@ public final class SearchEngine: @unchecked Sendable {
         return true
     }
 
+    /// Darf eine nicht ausgeführte Eingabe beim nächsten Öffnen wieder erscheinen? Nie mit Passwort-Keyword (die Liste
+    /// lädt sofort, 1Password fragt dann nach Touch ID) und nicht das Zwischenablage-Keyword allein (setzt der Hotkey).
+    public func keepsDraft(_ query: String) -> Bool {
+        let cfg = store.config
+        let words = query.lowercased().split(whereSeparator: \.isWhitespace)
+        guard let first = words.first, query.count <= Self.historyMaxLength else { return false }
+        if first == cfg.passwords.keyword.lowercased() { return false }
+        if case .passwords = route(query) { return false }
+        return words.count > 1 || first != cfg.clipboard.keyword.lowercased()
+    }
+
     /// Verlauf zum Blättern, neueste zuerst; leer, wenn Lernen oder Suchverlauf aus ist.
     public func historyEntries() -> [String] {
         let l = store.config.learning
