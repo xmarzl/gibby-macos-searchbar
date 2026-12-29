@@ -88,6 +88,10 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     private var historyIndex: Int?
     private var historyItems: [String] = []
     private var historyDraft = ""
+    /// Zuletzt getippte, nicht ausgeführte Eingabe: steht beim nächsten Öffnen markiert wieder da. Nur im Speicher.
+    private var draft = ""
+    /// Zur aktuellen Eingabe wurde eine Aktion bestätigt (Enter, Cmd+Ziffer, Cmd+L …): beim Schließen nichts merken.
+    private var confirmed = false
     /// Prüfung nach dem Anzeigen (PanelHealth): Zähler je Öffnen/Schließen, damit späte Prüfungen verfallen;
     /// `raised`: Ebene in dieser Anzeige schon erhöht; `failed`: eine Prüfung dieser Anzeige schlug fehl.
     private var showSerial = 0
@@ -137,6 +141,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
 
     /// Meldung in der Statuszeile; ein Hinweis-Treffer („Automation erlauben“) ersetzt die Trefferliste.
     private func present(_ notice: FailureNotice) {
+        confirmed = false   // nicht ausgeführt: Eingabe behalten
         showStatus(notice.message)
         guard let hint = notice.hint, actionMode == nil, unlocking == nil else { return }
         searchToken?.cancel()
@@ -253,13 +258,17 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
 
     // MARK: Öffnen / Schließen
 
-    func toggle() { panel.isVisible ? hide(restoreFocus: true) : show() }
+    /// Offen und auf dem aktiven Space. `isVisible` allein gilt auch für eine Leiste, die auf einem anderen Space
+    /// offen blieb; der Hotkey schloss sie dann dort, statt sie hier zu zeigen.
+    private var isShownHere: Bool { panel.isVisible && panel.isOnActiveSpace }
+
+    func toggle() { isShownHere ? hide(restoreFocus: true) : show() }
 
     /// Hotkey der Zwischenablage: Leiste im Verlaufsmodus (`clip `). Offen im Verlaufsmodus: schließen.
     func toggleClipboard() {
         let kw = ConfigStore.shared.config.clipboard.keyword
         guard !kw.isEmpty else { return }
-        if panel.isVisible {
+        if isShownHere {
             guard !unlockBusy else { return }
             if unlocking == nil, input.stringValue.lowercased().hasPrefix(kw.lowercased() + " ") { hide(restoreFocus: true); return }
             // Aus dem Entsperren (Bitwarden) erst zurück ins Suchfeld
@@ -270,8 +279,15 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         }
     }
 
-    /// `query`: Startinhalt des Suchfelds, z. B. `clip ` für den Verlaufsmodus.
+    /// `query`: Startinhalt des Suchfelds, z. B. `clip ` für den Verlaufsmodus. Leer: letzte nicht ausgeführte Eingabe,
+    /// markiert, damit Tippen sie ersetzt.
     func show(query: String = "") {
+        // Noch auf einem anderen Space offen: dort schließen (merkt die Eingabe), hier neu zeigen
+        if panel.isVisible { hide(restoreFocus: false) }
+        let restored = query.isEmpty && !draft.isEmpty
+        let start = restored ? draft : query
+        draft = ""
+        confirmed = false
         let front = NSWorkspace.shared.frontmostApplication
         previousApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
         // Vor dem Aktivieren der Leiste, solange die vorige App ihre Markierung noch zeigt
@@ -288,7 +304,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         searchToken?.cancel()
         generation += 1
         // Leeres Feld: Vorschläge (falls eingeschaltet) sofort, ohne Nachwachsen der Leiste
-        results = query.isEmpty ? engine.search("", limit: theme.rowCount) : []
+        results = start.isEmpty ? engine.search("", limit: theme.rowCount) : []
         selected = 0
         movedSelection = false
         clearConfirm()
@@ -301,7 +317,8 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
         panel.makeFirstResponder(input)
-        if !query.isEmpty { complete(query) }
+        if !start.isEmpty { complete(start) }
+        if restored { panel.fieldEditor(false, for: input)?.selectAll(nil) }
         animateIn()
         scheduleHealthChecks()
     }
@@ -418,6 +435,9 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         showSerial += 1   // ausstehende Prüfungen verfallen
         secureInput.stringValue = ""
         guard panel.isVisible else { return }
+        // In der Aktionsliste steht im Feld nur der Filter; gemerkt wird die Eingabe davor
+        let typed = unlocking == nil ? actionMode?.query ?? input.stringValue : ""
+        draft = !confirmed && engine.keepsDraft(typed) ? typed : ""
         searchToken?.cancel()
         panel.orderOut(nil)
         defer { onHide?() }
@@ -459,6 +479,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
 
     func controlTextDidChange(_ obj: Notification) {
         clearConfirm()
+        confirmed = false
         movedSelection = false
         historyIndex = nil
         if actionMode != nil { filterActions() } else { search() }
@@ -705,6 +726,12 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         return true
     }
 
+    /// Aktion startet: Zeitpunkt für verspätete Fehlermeldungen, Eingabe gilt als ausgeführt.
+    private func beginAction() {
+        lastActionAt = Date()
+        confirmed = true
+    }
+
     /// Ausgeführte Eingabe in den Suchverlauf (Regeln und Ausnahmen in `SearchEngine.recordHistory`).
     private func remember(_ query: String, _ item: SearchItem) {
         engine.recordHistory(query, item: item, pasteboard: NSPasteboard.general.string(forType: .string))
@@ -724,6 +751,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         let prev = previousApp
         let screen = panel.screen
         let closed = onHide
+        confirmed = true
         clearConfirm()
         onHide = nil
         hide(restoreFocus: false)
@@ -741,7 +769,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         let item = results[selected].item
         guard item.kind == .dictionary, case .openURL = item.action else { return false }
         if let editor = panel.fieldEditor(false, for: input) as? NSTextView, editor.selectedRange().length > 0 { return false }
-        lastActionAt = Date()
+        beginAction()
         finish(Actions.run(.copyText(item.argument)))
         return true
     }
@@ -782,7 +810,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
             guard runningWorkflow == nil else { return }
             runningWorkflow = "snippet:" + id
             clearConfirm()
-            lastActionAt = Date()
+            beginAction()
             remember(query, item)
             let target = previousApp
             showStatus(L10n.t("app.workflow.running", ["name": item.title]))
@@ -801,6 +829,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
             return
         case .clipboard, .snippet:
             guard let left = Paster.put(item.action, store: engine.clipboard) else { NSSound.beep(); return }
+            confirmed = true
             remember(query, item)
             let target = previousApp
             hide(restoreFocus: true)
@@ -821,7 +850,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         case .workflowItem(let id, let arg):
             guard let w = engine.workflows.item(id: id) else { NSSound.beep(); return }
             clearConfirm()
-            lastActionAt = Date()
+            beginAction()
             remember(query, item)
             deliver(arg, to: w.itemOutput, name: w.name, target: previousApp)
             return
@@ -838,6 +867,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         }
         if reveal {
             guard Actions.reveal(item.action) else { NSSound.beep(); return }
+            confirmed = true
             remember(query, item)
             recordIfFile(item)
             hide(restoreFocus: false)
@@ -849,7 +879,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
             return
         }
         clearConfirm()
-        lastActionAt = Date()
+        beginAction()
         if case .autocomplete = item.action {} else { remember(query, item) }
         finish(Actions.run(item.action), item: item)
     }
@@ -880,7 +910,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     private func runWorkflow(_ w: Workflow, argument: String?, query: String? = nil) {
         guard runningWorkflow == nil else { return }
         runningWorkflow = w.id
-        lastActionAt = Date()
+        beginAction()
         let target = previousApp
         let folder = engine.workflows.folder(id: w.id)
         showStatus(L10n.t("app.workflow.running", ["name": w.name]))
@@ -902,6 +932,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
             let rest = (argument ?? "").trimmingCharacters(in: .whitespaces)
             engine.cacheWorkflowList(w, query: rest, run: run)
             guard panel.isVisible else { return }
+            confirmed = false   // Liste steht, gewählt ist noch nichts
             if actionMode != nil { complete(w.keyword + " " + rest) } else { search() }
             return
         }
@@ -957,6 +988,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
 
     /// Leeres Filterfeld mit Platzhalter, Liste neu filtern.
     private func setFilter(_ placeholder: String) {
+        confirmed = false
         input.stringValue = ""
         input.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
             .font: input.font ?? theme.font(theme.inputSize, .light), .foregroundColor: theme.textSecondary.color,
@@ -1032,7 +1064,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
             return
         }
         clearConfirm()
-        lastActionAt = Date()
+        beginAction()
         let value = m.subject.value
         switch a.kind {
         case .openWith, .largeType: break
@@ -1052,6 +1084,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
             QuickLook.shared.show(value)
         case .trash:
             guard (try? FileManager.default.trashItem(at: URL(fileURLWithPath: value), resultingItemURL: nil)) != nil else {
+                confirmed = false
                 showStatus(L10n.t("app.actions.trashFailed"))
                 return
             }
@@ -1085,7 +1118,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     private func copySecret(_ field: PasswordField, provider p: PasswordProviderID, id: String) {
         guard !fetchingSecret else { return }
         fetchingSecret = true
-        lastActionAt = Date()
+        beginAction()
         let gen = generation
         let engine = self.engine
         showStatus(L10n.t("app.pass.fetching", ["name": p.title]))
@@ -1167,7 +1200,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
         secureInput.stringValue = ""
         guard !secret.isEmpty else { return }
         unlockBusy = true
-        lastActionAt = Date()
+        beginAction()
         showStatus(L10n.t("app.pass.unlocking", ["name": p.title]))
         let engine = self.engine
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -1193,6 +1226,7 @@ final class LauncherController: NSObject, NSTextFieldDelegate, NSWindowDelegate 
     /// Setzt das Suchfeld auf `text` (Cursor ans Ende) und sucht neu.
     private func complete(_ text: String) {
         leaveActions()
+        confirmed = false
         historyIndex = nil
         input.stringValue = text
         (panel.fieldEditor(false, for: input) as? NSTextView)?.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))

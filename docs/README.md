@@ -179,6 +179,13 @@ Eigener macOS-Launcher. Suchleiste per Hotkey steuert den Mac.
   - Abgelehnt mit Meldung: kein gültiges JSON, über 64 KB, mehr als 20 Abschnitte, mehr als 50 Einträge in einem Abschnitt.
   - So lassen sich eigene Skripte (z. B. ein privater Wörterbuch-Befehl mit `--json`) anbinden, ohne Code im Repo.
 
+## Umgesetzt: Aktiver Space, letzte Eingabe
+
+- Hotkey zeigt die Leiste immer auf dem aktiven Space. Ist sie auf einem anderen noch offen, wird sie dort geschlossen und hier neu gezeigt (vorher schloss der erste Druck sie nur).
+- Nicht ausgeführte Eingabe (Esc, Hotkey, Klick daneben) steht beim nächsten Öffnen wieder da, markiert: Tippen ersetzt sie, Enter führt sie aus.
+  - Nach einer bestätigten Aktion (Enter, `⌘↩`, `⌘1`–`⌘9`, `⌘L`, Aktionsliste) öffnet die Leiste leer. Scheitert die Aktion bei offener Leiste, bleibt die Eingabe.
+  - Nur im Speicher. Nie: Eingaben mit Passwort-Keyword, Entsperrfeld, Zwischenablage-Keyword allein (`SearchEngine.keepsDraft`).
+
 ## Sicherheit
 
 - Signatur mit Hardened Runtime, Entitlements nur Apple Events und Kontakte (`Resources/gibby.entitlements`), Prüfung mit `scripts/check-signing.sh`.
